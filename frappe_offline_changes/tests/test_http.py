@@ -6,6 +6,8 @@ the user it runs as. They need the site served and a worker running, and skip wh
 create is committed, so each test removes it.
 """
 
+from concurrent.futures import ThreadPoolExecutor
+from time import monotonic
 from unittest.mock import patch
 
 import frappe
@@ -13,7 +15,7 @@ import requests
 from frappe.tests import IntegrationTestCase
 
 from frappe_offline_changes import install
-from frappe_offline_changes.tests.device import Device
+from frappe_offline_changes.tests.device import SUBMIT, Device
 
 USERS = ("offline.one@example.org", "offline.two@example.org", "offline.reviewer@example.org")
 MARK = "Offline round trip"
@@ -153,6 +155,19 @@ class TestOverHTTP(IntegrationTestCase):
 			frappe.db.count("ToDo", {"description": ("like", f"%{MARK}, made on the device%")}), 1
 		)
 
+	def test_ten_offline_edits_reach_their_records_within_a_minute(self):
+		device = self.device(USERS[0], "field-client")
+		names = [self.todo() for _ in range(10)]
+		for name in names:
+			device.change(device.read("ToDo", name), priority="High")
+		start = monotonic()
+		received = device.sync()
+		self.assertEqual(list(received.values()), ["Received"] * 10)
+		outcomes = device.outcomes(wait=max(0, 60 - (monotonic() - start)))
+		self.assertLess(monotonic() - start, 60)
+		self.assertEqual({o["name"] for o in outcomes.values() if o["status"] == "Applied"}, set(names))
+		self.assertTrue(all(self.on_site("ToDo", name, "priority") == "High" for name in names))
+
 	def test_a_record_changed_on_two_devices(self):
 		"""The acceptance case of the offline requirement: both devices read, both change, both reconnect."""
 		name = self.todo()
@@ -235,3 +250,61 @@ class TestOverHTTP(IntegrationTestCase):
 			timeout=60,
 		)
 		self.assertEqual(anonymous.status_code, 403)
+
+	def test_concurrent_submissions_follow_the_server_receipts(self):
+		name = self.todo()
+		devices = [self.device(user, user) for user in USERS[:2]]
+		priorities = {}
+		for device, priority in zip(devices, ("Low", "High"), strict=True):
+			change_id = device.change(device.read("ToDo", name), priority=priority)
+			priorities[change_id] = priority
+		with ThreadPoolExecutor(max_workers=2) as pool:
+			jobs = [pool.submit(device.sync) for device in devices]
+			for job in jobs:
+				try:
+					job.result()
+				except requests.HTTPError as error:
+					self.fail(error.response.json().get("exception") or str(error))
+		for device in devices:
+			self.assertEqual({o["status"] for o in self.outcomes(device).values()}, {"Applied"})
+		saved = self.on_site("ToDo", name, "priority")
+		receipts = frappe.get_all(
+			"Offline Change",
+			filters={"change_id": ("in", list(priorities))},
+			fields=["change_id", "receipt_number"],
+			order_by="receipt_number asc",
+		)
+		self.assertGreater(receipts[0].receipt_number, 0)
+		self.assertGreater(receipts[1].receipt_number, receipts[0].receipt_number)
+		self.assertEqual(saved, priorities[receipts[-1].change_id])
+
+	def test_concurrent_replay_creates_one_receipt(self):
+		name = self.todo()
+		devices = [self.device(USERS[0], "shared-tablet") for _ in range(2)]
+		first = devices[0]
+		change_id = first.change(first.read("ToDo", name), priority="High")
+		with ThreadPoolExecutor(max_workers=2) as pool:
+			jobs = [
+				pool.submit(device.call, SUBMIT, changes=first.pending, device_id=device.device_id)
+				for device in devices
+			]
+			for job in jobs:
+				self.assertIn(job.result()["changes"][change_id], {"Received", "Applied"})
+		first.sent = [change_id]
+		self.assertEqual(self.outcomes(first)[change_id]["status"], "Applied")
+		self.assertEqual(self.on_site("ToDo", name, "priority"), "High")
+		self.assertEqual(frappe.db.count("Offline Change", {"change_id": change_id}), 1)
+
+	def test_service_can_post_changes_without_a_device(self):
+		name = self.todo()
+		client = self.device(USERS[0], "integration")
+		for origin in ({}, {"source_id": "import-service"}):
+			record = client.read("ToDo", name)
+			change_id = client.change(record, priority="High")
+			result = client.call(SUBMIT, changes=client.pending, **origin)
+			self.assertEqual(result["changes"][change_id], "Received")
+			client.sent, client.pending = [change_id], []
+			self.assertEqual(self.outcomes(client)[change_id]["status"], "Applied")
+			self.assertEqual(self.on_site("ToDo", name, "priority"), "High")
+			saved = frappe.db.get_value("Offline Change", {"change_id": change_id}, ["user", "device_id"])
+			self.assertEqual((saved[0], saved[1] or None), (USERS[0], origin.get("source_id")))

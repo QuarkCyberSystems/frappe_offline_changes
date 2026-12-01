@@ -1,4 +1,4 @@
-"""The app on Unified Case Management records, with nothing changed in that app.
+"""Offline changes on Unified Case Management records and case workflows.
 
 The settings name the field that holds a record's Context and the field that names the person a duplicate
 was merged into; who reads and writes a person stays decided by Unified Case Management itself. These tests
@@ -10,6 +10,7 @@ They need the `ucm` app and skip without it, so this app's suite runs on Frappe 
 
 import unittest
 import uuid
+from unittest.mock import patch
 
 import frappe
 from frappe.tests import IntegrationTestCase
@@ -19,8 +20,9 @@ from frappe_offline_changes.api.changes import submit
 from frappe_offline_changes.offline_changes import processing
 
 try:
+	from ucm.api.case_entry import new_case
 	from ucm.permissions import clear_cache, sharing
-	from ucm.tests.utils import make_context, make_person, make_user
+	from ucm.tests.utils import make_activity_type, make_context, make_person, make_service, make_user
 	from ucm.ucm import merge
 except ImportError:
 	clear_cache = None
@@ -109,6 +111,143 @@ class TestOnUnifiedCaseManagement(IntegrationTestCase):
 
 	def now(self, fieldname, name=None):
 		return frappe.db.get_value("Person", name or self.person.name, fieldname)
+
+	def tracing_visit(self):
+		settings = frappe.get_single("Offline Change Settings")
+		settings.append(
+			"doctypes",
+			{
+				"reference_doctype": "Activity",
+				"allow_create": 1,
+				"allow_update": 1,
+				"scope_field": "context_tech_id",
+			},
+		)
+		settings.save()
+		case = new_case(person=self.person.name, title="Synthetic tracing case")
+		return {
+			"change_id": str(uuid.uuid4()),
+			"operation": "Create",
+			"doctype": "Activity",
+			"name": str(uuid.uuid7()),
+			"values": {
+				"case": case,
+				"activity_type": make_activity_type(),
+				"date": "2026-11-19",
+				"persons": [self.person.name],
+				"service_type": make_service(),
+				"description": "A former neighbour provided an unverified lead.",
+			},
+		}
+
+	def test_case_visit_replay_and_later_correction(self):
+		visit = self.tracing_visit()
+		team = frappe.db.get_value("Team", {"team_name": f"Contexts of {self.colleague}"})
+		visit["values"].update(follow_up_task="Allegation of arrest", follow_up_team=team)
+		(created,) = self.send(self.officer, visit)
+		self.assertEqual(created.status, "Applied", created.message)
+		self.assertEqual((created.scope_doctype, created.scope_name), ("Context", self.a))
+		doc = frappe.get_doc("Activity", created.applied_to)
+		self.assertEqual(
+			(doc.owner, doc.activity_description), (self.officer, visit["values"]["description"])
+		)
+		(replayed,) = self.send(self.officer, visit)
+		self.assertEqual((replayed.name, replayed.applied_to), (created.name, doc.name))
+		tasks = frappe.get_all(
+			"ToDo",
+			filters={
+				"reference_type": "Case",
+				"reference_name": visit["values"]["case"],
+				"description": "Allegation of arrest",
+			},
+			fields=["ucm_team", "assigned_by"],
+			as_list=True,
+		)
+		self.assertEqual([tuple(row) for row in tasks], [(team, self.officer)])
+		links = {"activity_tech_id": doc.name, "case_tech_id": visit["values"]["case"]}
+		self.assertEqual(frappe.db.count("Activity Case", links), 1)
+		self.assertEqual(frappe.db.count("Activity Detail", {**links, "person_tech_id": self.person.name}), 1)
+		(updated,) = self.send(
+			self.officer,
+			{
+				"change_id": str(uuid.uuid4()),
+				"operation": "Update",
+				"doctype": "Activity",
+				"name": visit["name"],
+				"base_modified": str(doc.modified),
+				"fields": {
+					"activity_description": {
+						"from": doc.activity_description,
+						"to": "Lead verified on follow-up.",
+					}
+				},
+			},
+		)
+		self.assertEqual((updated.status, updated.applied_to), ("Applied", doc.name), updated.message)
+		self.assertEqual(doc.reload().activity_description, "Lead verified on follow-up.")
+
+	def test_case_visit_rolls_back_and_can_be_reviewed(self):
+		visit = self.tracing_visit()
+		attempts = []
+
+		def sharing_failed(activity, case, contexts):
+			attempts.append(activity)
+			links = {"activity_tech_id": activity, "case_tech_id": case}
+			self.assertEqual(frappe.db.count("Activity Case", links), 1)
+			self.assertEqual(
+				frappe.db.count("Activity Detail", {**links, "person_tech_id": self.person.name}), 1
+			)
+			raise frappe.ValidationError("Simulated sharing failure")
+
+		with patch("ucm.api.case_view.share_back", side_effect=sharing_failed):
+			(failed,) = self.send(self.officer, visit)
+		self.assertEqual(
+			(failed.status, failed.message, failed.scope_name),
+			("Failed", "Simulated sharing failure", self.a),
+		)
+		self.assertFalse(failed.applied_to)
+		(activity,) = attempts
+		self.assertFalse(frappe.db.exists("Activity", activity))
+		for doctype in ("Activity Case", "Activity Detail"):
+			self.assertFalse(frappe.db.exists(doctype, {"activity_tech_id": activity}))
+		self.act_as(self.manager_a)
+		with patch("ucm.api.case_view.share_back", side_effect=sharing_failed):
+			with self.assertRaisesRegex(frappe.ValidationError, "Simulated sharing failure"):
+				failed.resolve()
+		self.assertFalse(frappe.db.exists("Activity", attempts[-1]))
+		self.assertEqual(failed.reload().status, "Failed")
+		self.assertTrue(failed.resolve())
+		self.assertEqual(failed.status, "Resolved")
+		self.assertEqual(frappe.db.count("Activity Detail", {"activity_tech_id": failed.applied_to}), 1)
+
+	def test_case_visit_with_unreachable_team_keeps_all_the_work_on_the_receipt(self):
+		visit = self.tracing_visit()
+		team = frappe.db.get_value("Team", {"team_name": f"Contexts of {self.elsewhere}"})
+		visit["values"].update(follow_up_task="Allegation of arrest", follow_up_team=team)
+		tables = ("Activity", "Activity Case", "Activity Detail", "ToDo")
+		before = [frappe.db.count(doctype) for doctype in tables]
+		(failed,) = self.send(self.officer, visit)
+		self.assertEqual(failed.status, "Failed", failed.message)
+		self.assertIn("team", failed.message)
+		self.assertEqual(frappe.parse_json(failed.payload)["values"], visit["values"])
+		self.assertEqual([frappe.db.count(doctype) for doctype in tables], before)
+
+	def test_case_visit_requires_access_and_case_inputs(self):
+		visit = self.tracing_visit()
+		count = frappe.db.count("Activity")
+		(refused,) = self.send(self.elsewhere, visit)
+		self.assertEqual(refused.status, "Refused", refused.message)
+		self.assertFalse(refused.scope_name)
+		raw = {
+			**visit,
+			"change_id": str(uuid.uuid4()),
+			"values": {"context_tech_id": self.a, "activity_name": "Unlinked visit"},
+		}
+		(failed,) = self.send(self.officer, raw)
+		self.assertEqual(failed.status, "Failed", failed.message)
+		self.assertIn("case", failed.message)
+		self.assertFalse(failed.scope_name)
+		self.assertEqual(frappe.db.count("Activity"), count)
 
 	def test_two_officers_change_different_fields_of_a_person(self):
 		first = self.update(self.read(), person_mobile_phone="+41 22 555 01 01")

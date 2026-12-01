@@ -4,6 +4,8 @@ The records changed are Frappe's own ToDo and Contact (for its table of e-mail a
 on Frappe alone. Two devices are two calls: each sends what it read and what it changed.
 """
 
+from unittest.mock import patch
+
 import frappe
 from frappe.tests import IntegrationTestCase
 from frappe.utils import add_days, now_datetime
@@ -690,3 +692,291 @@ class TestOfflineChanges(IntegrationTestCase):
 		frappe.db.set_value("Offline Change", lost.name, "modified", long_ago, update_modified=False)
 		remove_old_values()
 		self.assertEqual(frappe.db.get_value("Offline Change", lost.name, "values_removed"), 1)
+
+	def test_later_job_still_applies_changes_in_receipt_order(self):
+		todo = self.todo()
+		early = self.update(todo, priority=("Medium", "Low"))
+		late = self.update(todo, priority=("Medium", "High"))
+		first = submit([early], "tablet-1")
+		second = submit([late], "tablet-2")
+		processing.process_batch(second["batch_id"])
+		processing.process_batch(first["batch_id"])
+		self.assertEqual(self.value(todo, "priority"), "High")
+		self.assertEqual(status([late["change_id"]])[late["change_id"]]["situation"], "Same field changed")
+
+	def test_a_stale_review_refreshes_before_applying(self):
+		todo, change = self.test_a_field_held_for_review_holds_the_whole_change()
+		change.field_changes[0].resolution = "Device"
+		frappe.get_doc("ToDo", todo.name).update({"description": "A later edit"}).save()
+		self.assertFalse(change.resolve())
+		self.assertEqual(self.value(todo, "priority"), "Low")
+		change.reload()
+		self.assertFalse(change.field_changes[0].resolution)
+		change.field_changes[0].resolution = "Device"
+		self.assertTrue(change.resolve())
+
+	def test_offline_removal_holds_a_row_edited_online(self):
+		contact = frappe.get_doc({"doctype": "Contact", "first_name": "Test"})
+		contact.append("email_ids", {"email_id": "primary@example.org", "is_primary": 1})
+		row = contact.append("email_ids", {"email_id": "other@example.org"})
+		contact.insert()
+		device = self.update(contact, last_name=(None, "Updated"))
+		device["rows"] = {"email_ids": {"removed": [row.name]}}
+		row.email_id = "edited@example.org"
+		contact.save()
+		(change,) = self.send(device)
+		self.assertEqual(change.status, "Held")
+		self.assertFalse(self.value(contact, "last_name"))
+		self.assertEqual(contact.reload().email_ids[1].email_id, "edited@example.org")
+		self.assertTrue(change.resolve())
+		self.assertEqual(len(contact.reload().email_ids), 1)
+
+	def test_unprocessed_replay_and_scheduled_recovery(self):
+		todo = self.todo()
+		device = self.update(todo, priority=("Medium", "High"))
+		with patch("frappe_offline_changes.api.changes.enqueue_processing") as dispatch:
+			submit([device], "tablet-1")
+			dispatch.reset_mock()
+			submit([device], "tablet-1")
+			dispatch.assert_called_once()
+		processing.recover_queue()
+		processing.recover_queue()
+		self.assertEqual(status([device["change_id"]])[device["change_id"]]["status"], "Applied")
+		self.assertEqual(frappe.db.count("Offline Change", {"change_id": device["change_id"]}), 1)
+
+	def test_creation_releases_an_earlier_waiting_update(self):
+		name = "new-on-tablet"
+		updated, created = self.send(
+			{
+				"change_id": "update-first",
+				"operation": "Update",
+				"doctype": "ToDo",
+				"name": name,
+				"fields": {"priority": {"from": "Medium", "to": "High"}},
+			},
+			{
+				"change_id": "create-later",
+				"operation": "Create",
+				"doctype": "ToDo",
+				"name": name,
+				"values": {"description": "Dependency"},
+			},
+		)
+		self.assertEqual((created.status, updated.status), ("Applied", "Applied"))
+		self.assertEqual(frappe.db.get_value("ToDo", created.applied_to, "priority"), "High")
+
+	def test_recovery_after_creation_completed_before_an_upgrade(self):
+		name = "offline-parent"
+		update = {
+			"change_id": "legacy-update",
+			"operation": "Update",
+			"doctype": "ToDo",
+			"name": name,
+			"fields": {"priority": {"from": "Medium", "to": "High"}},
+		}
+		create = {
+			"change_id": "legacy-create",
+			"operation": "Create",
+			"doctype": "ToDo",
+			"name": name,
+			"values": {"description": "Legacy dependency"},
+		}
+		with patch.object(processing, "release_dependents"):
+			child, parent = self.send(update, create)
+		self.assertEqual((child.status, parent.status), ("Held", "Applied"))
+		processing.recover_queue()
+		self.assertEqual(child.reload().status, "Applied")
+		self.assertEqual(frappe.db.get_value("ToDo", parent.applied_to, "priority"), "High")
+
+	def test_resumed_change_preserves_a_newer_applied_edit(self):
+		todo = self.todo()
+		first = self.update(todo, priority=("Medium", "Low"))
+		second = self.update(todo, priority=("Medium", "High"))
+		submit([first, second], "tablet")
+		parent = frappe.get_doc("Offline Change", {"change_id": second["change_id"]})
+		older = frappe.get_doc("Offline Change", {"change_id": first["change_id"]})
+		frappe.db.set_value("Offline Change", older.name, {"status": "Held", "depends_on": parent.name})
+		processing.drain_queue()
+		processing.release_dependents(parent)
+		processing.drain_queue()
+		self.assertEqual(older.reload().status, "Held")
+		self.assertEqual(self.value(todo, "priority"), "High")
+
+	def test_removal_with_original_row_can_merge_an_unrelated_edit(self):
+		contact = frappe.get_doc({"doctype": "Contact", "first_name": "Test"})
+		contact.append("email_ids", {"email_id": "primary@example.org", "is_primary": 1})
+		row = contact.append("email_ids", {"email_id": "other@example.org"})
+		contact.insert()
+		device = self.update(contact, last_name=(None, "Updated"))
+		device["rows"] = {"email_ids": {"removed": {row.name: row.as_dict()}}}
+		contact.first_name = "Edited"
+		contact.save()
+		(change,) = self.send(device)
+		self.assertEqual(change.status, "Applied", change.message)
+		self.assertEqual((contact.reload().first_name, len(contact.email_ids)), ("Edited", 1))
+
+	def test_unchanged_client_field_preserves_concurrent_edit(self):
+		todo = self.todo()
+		offline = self.update(todo, priority=("Medium", "Medium"), description=(todo.description, "Visited"))
+		todo.priority = "High"
+		todo.save()
+		(change,) = self.send(offline)
+		self.assertEqual(change.status, "Applied", change.message)
+		self.assertEqual((todo.reload().priority, todo.description), ("High", "Visited"))
+		row = next(row for row in change.field_changes if row.fieldname == "priority")
+		self.assertEqual((row.outcome, row.conflict, change.has_lost_values), ("Server kept", 0, 0))
+
+	def test_converged_change_needs_no_different_field_review(self):
+		todo = self.todo()
+		offline = self.update(todo, priority=("Medium", "High"))
+		todo.priority = "High"
+		todo.save()
+		modified = todo.modified
+		frappe.db.set_value(
+			"Conflict Rule", {"situation": "Different fields changed"}, "outcome", "Hold for review"
+		)
+		(change,) = self.send(offline)
+		self.assertEqual((change.status, change.field_changes[0].outcome), ("Applied", "Same"))
+		self.assertEqual(str(todo.reload().modified), str(modified))
+
+	def test_failed_save_reports_no_applied_fields(self):
+		todo = self.todo()
+		offline = self.update(todo, priority=("Medium", "High"), status=("Open", "Invalid status"))
+		todo.priority = "Low"
+		todo.save()
+		(change,) = self.send(offline)
+		self.assertEqual((change.status, todo.reload().priority, todo.status), ("Failed", "Low", "Open"))
+		self.assertFalse(change.has_lost_values)
+		self.assertTrue(
+			all(not row["outcome"] for row in status([offline["change_id"]])[offline["change_id"]]["fields"])
+		)
+
+	def test_incomplete_delta_is_refused_before_any_batch_item_is_recorded(self):
+		todo = self.todo()
+		good = self.update(todo, priority=("Medium", "High"))
+		bad = self.update(todo, color=("#ff0000", None))
+		del bad["fields"]["color"]["to"]
+		with self.assertRaises(frappe.ValidationError):
+			submit([good, bad])
+		self.assertEqual(status([good["change_id"], bad["change_id"]]), {})
+		bad["fields"]["color"]["to"] = None
+		self.assertEqual(len(submit([good, bad])["changes"]), 2)
+
+	def test_held_conflict_values_survive_retention_after_manual_resolution(self):
+		_todo, change = self.test_a_field_held_for_review_holds_the_whole_change()
+		change.field_changes[0].resolution = "Device"
+		self.assertTrue(change.resolve())
+		frappe.db.set_value(
+			"Offline Change", change.name, "modified", add_days(now_datetime(), -31), update_modified=False
+		)
+		remove_old_values()
+		self.assertFalse(change.reload().values_removed)
+		self.assertEqual(change.field_changes[0].server_value, "Low")
+
+	def test_added_row_keeps_its_client_id_for_a_later_edit(self):
+		contact = frappe.get_doc({"doctype": "Contact", "first_name": "Test"}).insert()
+		row_name = frappe.generate_hash(length=10)
+		add = self.update(contact)
+		add["rows"] = {"email_ids": {"added": [{"name": row_name, "email_id": "new@example.org"}]}}
+		(created,) = self.send(add)
+		self.assertEqual(created.status, "Applied", created.message)
+		self.assertEqual([row.name for row in contact.reload().email_ids], [row_name])
+		edit = self.update(contact)
+		edit["rows"] = {
+			"email_ids": {
+				"changed": {
+					row_name: {"email_id": {"from": "new@example.org", "to": "confirmed@example.org"}}
+				}
+			}
+		}
+		(updated,) = self.send(edit)
+		self.assertEqual(updated.status, "Applied", updated.message)
+		self.assertEqual(contact.reload().email_ids[0].email_id, "confirmed@example.org")
+
+	def test_both_sides_removed_the_same_row(self):
+		contact = frappe.get_doc({"doctype": "Contact", "first_name": "Test"})
+		row = contact.append("email_ids", {"email_id": "old@example.org"})
+		contact.insert()
+		offline = self.update(contact)
+		offline["rows"] = {"email_ids": {"removed": [row.name]}}
+		contact.remove(row)
+		contact.save()
+		modified = contact.modified
+		frappe.db.set_value(
+			"Conflict Rule", {"situation": "Different fields changed"}, "outcome", "Hold for review"
+		)
+		(change,) = self.send(offline)
+		self.assertEqual(change.status, "Applied", change.message)
+		self.assertEqual(str(contact.reload().modified), str(modified))
+
+	def test_versionless_delete_of_offline_creation_after_same_user_edited_online(self):
+		name = frappe.generate_hash(length=16)
+		(created,) = self.send(
+			{
+				"change_id": "create-before-delete",
+				"operation": "Create",
+				"doctype": "ToDo",
+				"name": name,
+				"values": {"description": "First visit"},
+			}
+		)
+		todo = frappe.get_doc("ToDo", created.applied_to)
+		todo.description = "Second visit recorded online"
+		todo.save()
+		(deletion,) = self.send(
+			{"change_id": "delete-after-online-edit", "operation": "Delete", "doctype": "ToDo", "name": name}
+		)
+		self.assertEqual(
+			(deletion.status, deletion.situation), ("Held", "Deleted on device, changed on server")
+		)
+		self.assertTrue(frappe.db.exists("ToDo", todo.name))
+
+	def test_create_with_child_values_and_unknown_field(self):
+		create = {
+			"change_id": "address-book-entry",
+			"operation": "Create",
+			"doctype": "Contact",
+			"values": {
+				"first_name": "Test",
+				"email_ids": [{"email_id": "valid@example.org", "is_primary": 1}],
+			},
+		}
+		(created,) = self.send(create)
+		self.assertEqual(created.status, "Applied", created.message)
+		self.assertEqual(
+			frappe.get_doc("Contact", created.applied_to).email_ids[0].email_id, "valid@example.org"
+		)
+		create["change_id"] = "invalid-address-book-entry"
+		create["values"]["email_ids"][0]["unknown_address_field"] = "unrecorded value"
+		(failed,) = self.send(create)
+		self.assertEqual(failed.status, "Failed", failed.message)
+		self.assertIn("unknown_address_field", failed.message)
+		self.assertFalse(failed.applied_to)
+
+	def test_failed_change_discards_its_deferred_work_only(self):
+		from frappe.utils import CallbackManager
+
+		todo = self.todo()
+		change = self.update(todo, priority=("Medium", "High"))
+		called = []
+
+		def fail_save(*args):
+			frappe.db.after_commit.add(lambda: called.append("failed commit"))
+			frappe.db.after_rollback.add(lambda: called.append("failed rollback"))
+			raise frappe.ValidationError("Save refused after registering callbacks")
+
+		with (
+			patch.object(frappe.db, "after_commit", CallbackManager()),
+			patch.object(frappe.db, "after_rollback", CallbackManager()),
+		):
+			frappe.db.after_commit.add(lambda: called.append("earlier commit"))
+			frappe.db.after_rollback.add(lambda: called.append("earlier rollback"))
+			with (
+				patch.object(processing, "_save_record", side_effect=fail_save),
+				patch.object(processing, "_wake_worker"),
+			):
+				(failed,) = self.send(change)
+				self.assertEqual(failed.status, "Failed")
+				self.assertEqual(called, ["failed rollback"])
+				frappe.db.after_commit.run()
+				self.assertEqual(called, ["failed rollback", "earlier commit"])
