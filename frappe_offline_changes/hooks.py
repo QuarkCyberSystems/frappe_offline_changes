@@ -28,7 +28,8 @@ permission_query_conditions = {
 }
 
 scheduler_events = {
+	"cron": {"*/5 * * * *": ["frappe_offline_changes.offline_changes.processing.recover_queue"]},
 	"daily": [
 		"frappe_offline_changes.offline_changes.doctype.offline_change.offline_change.remove_old_values"
-	]
+	],
 }

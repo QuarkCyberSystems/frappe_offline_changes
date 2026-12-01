@@ -61,7 +61,7 @@
    "fieldname": "base_value",
    "fieldtype": "Long Text",
    "in_list_view": 1,
-   "label": "Value the Device Started From",
+   "label": "Original Value",
    "read_only": 1
   },
   {
@@ -69,7 +69,7 @@
    "fieldname": "device_value",
    "fieldtype": "Long Text",
    "in_list_view": 1,
-   "label": "Value from the Device",
+   "label": "Submitted Value",
    "read_only": 1
   },
   {

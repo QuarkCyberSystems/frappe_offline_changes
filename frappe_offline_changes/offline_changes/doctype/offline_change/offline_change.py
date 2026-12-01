@@ -15,7 +15,7 @@ import frappe
 from frappe import _
 from frappe.model import no_value_fields, table_fields
 from frappe.model.document import Document
-from frappe.utils import add_days, now_datetime
+from frappe.utils import add_days, get_datetime, now_datetime
 
 from frappe_offline_changes.offline_changes import processing
 from frappe_offline_changes.utils.extensions import reviewer_scopes
@@ -52,6 +52,8 @@ class OfflineChange(Document):
 		message: DF.SmallText | None
 		operation: DF.Literal["Create", "Update", "Delete"]
 		payload: DF.JSON | None
+		receipt_number: DF.Int
+		review_version: DF.Data | None
 		received_on: DF.Datetime | None
 		reference_doctype: DF.Link
 		reference_name: DF.Data | None
@@ -68,6 +70,7 @@ class OfflineChange(Document):
 			"Changed on device, deleted on server",
 			"Record replaced on server",
 			"Deleted on device, changed on server",
+			"Row removed on device, record changed on server",
 			"New record",
 			"No access",
 		]
@@ -124,6 +127,7 @@ class OfflineChange(Document):
 		self.status, self.message = "Rejected", reason.strip()
 		self.resolved_by, self.resolved_on = frappe.session.user, now_datetime()
 		self.save_as_module()
+		processing.release_dependents(self)
 
 	@frappe.whitelist()
 	def close(self):
@@ -142,8 +146,14 @@ class OfflineChange(Document):
 
 	def check_reviewer(self):
 		"""The form sends the document with the call: only its choices are taken from it."""
-		self.keep_as_received(frappe.get_doc(self.doctype, self.name))
-		self.check_permission("write")
+		stored = frappe.get_doc(self.doctype, self.name, for_update=True)
+		stored.check_permission("write")
+		if get_datetime(self.modified) != get_datetime(stored.modified):
+			frappe.throw(
+				_("This review changed. Reload it before choosing a resolution."),
+				frappe.TimestampMismatchError,
+			)
+		self.keep_as_received(stored)
 
 	def check_waiting(self):
 		self.check_reviewer()
@@ -214,3 +224,11 @@ def remove_old_values():
 		change.values_removed = 1
 		change.flags.from_module = True
 		change.save(ignore_permissions=True)
+
+
+def on_doctype_update():
+	frappe.db.add_index(
+		"Offline Change",
+		["status", "receipt_number", "received_on", "batch_index", "creation"],
+		"offline_queue_order",
+	)

@@ -38,7 +38,9 @@
   "section_break_fields",
   "field_changes",
   "section_break_payload",
-  "payload"
+  "payload",
+  "receipt_number",
+  "review_version"
  ],
  "fields": [
   {
@@ -88,7 +90,7 @@
   {
    "fieldname": "base_modified",
    "fieldtype": "Datetime",
-   "label": "Record Version on the Device",
+   "label": "Original Record Version",
    "read_only": 1
   },
   {
@@ -108,7 +110,7 @@
   {
    "fieldname": "device_id",
    "fieldtype": "Data",
-   "label": "Device",
+   "label": "Source ID",
    "read_only": 1
   },
   {
@@ -154,7 +156,7 @@
    "fieldtype": "Select",
    "in_standard_filter": 1,
    "label": "Situation",
-   "options": "\nUnchanged\nDifferent fields changed\nSame field changed\nChanged on device, deleted on server\nRecord replaced on server\nDeleted on device, changed on server\nNew record\nNo access",
+   "options": "\nUnchanged\nDifferent fields changed\nSame field changed\nChanged on device, deleted on server\nRecord replaced on server\nDeleted on device, changed on server\nRow removed on device, record changed on server\nNew record\nNo access",
    "read_only": 1
   },
   {
@@ -251,6 +253,20 @@
    "fieldname": "payload",
    "fieldtype": "JSON",
    "label": "Values Sent",
+   "read_only": 1
+  },
+  {
+   "fieldname": "receipt_number",
+   "fieldtype": "Int",
+   "hidden": 1,
+   "label": "Receipt Number",
+   "read_only": 1
+  },
+  {
+   "fieldname": "review_version",
+   "fieldtype": "Data",
+   "hidden": 1,
+   "label": "Reviewed Record Version",
    "read_only": 1
   }
  ],

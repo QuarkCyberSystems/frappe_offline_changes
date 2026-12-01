@@ -6,6 +6,8 @@ This app knows no DocType but its own. An app whose records are changed offline 
                 "Person": {  # or "*" for every DocType
                         "scope": "app.module.scope",  # (doctype, name, values) -> (scope_doctype, scope_name) | None
                         "replaced_by": "app.module.replaced_by",  # (doctype, name) -> name | None
+                        "create": "app.module.create",  # (**values) -> saved record name, in this transaction
+                        "create_scope": "app.module.create_scope",  # (values) -> review scope for that action
                         "apply": "app.module.apply",  # (doc, values, rows, change): saves the change itself
                         "after_create": "app.module.after_create",  # (doc, change)
                 }
@@ -36,6 +38,14 @@ def extension(doctype: str, kind: str):
 		if paths:
 			return frappe.get_attr(paths[-1])
 	return None
+
+
+def create_scope(doctype: str, name: str | None, values: dict, hint: str | None = None):
+	"""Action arguments need their own scope lookup until the action has created the record."""
+	if extension(doctype, "create"):
+		resolver = extension(doctype, "create_scope")
+		return resolver(values=values) if resolver else None
+	return scope_of(doctype, name, values, hint=hint)
 
 
 def scope_of(

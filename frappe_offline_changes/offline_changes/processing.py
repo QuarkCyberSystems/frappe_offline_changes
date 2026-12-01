@@ -5,6 +5,7 @@ from and the new one, so each field is judged on its own against the value the s
 
         server = started from   nobody else changed it: the device's value is applied
         server = device         both sides made the same change: nothing to do
+        device = started from   the client left the field alone: keep the server value
         otherwise               a conflict on this field
 
 What follows is decided by the Conflict Rules, except three outcomes that are never rules: a change the
@@ -25,16 +26,21 @@ What a device sends (`payload`):
                                 "removed": [row_name]}}}
 """
 
+from hashlib import sha256
+from inspect import signature
+from time import monotonic
+
 import frappe
 from frappe import _
 from frappe.model import child_table_fields, default_fields, no_value_fields, numeric_fieldtypes, table_fields
 from frappe.utils import cast_fieldtype, cstr, flt, get_datetime, now_datetime
 from frappe.utils.messages import clear_messages
+from frappe.utils.typing_validations import validate_argument_types
 
 from frappe_offline_changes.offline_changes.doctype.conflict_rule.conflict_rule import HOLD, find_rule
 from frappe_offline_changes.utils.extensions import extension, replaced_by, scope_of
+from frappe_offline_changes.utils.transaction import change_savepoint
 
-SAVEPOINT = "offline_change"
 # A change in one of these statuses still waits: for the job, or for a reviewer
 OPEN = ("Received", "Held", "Refused", "Failed")
 REVIEWABLE = ("Held", "Refused", "Failed")
@@ -49,52 +55,83 @@ NEW = "New record"
 NO_ACCESS = "No access"
 
 
+def enqueue_processing():
+	# Even opening the Redis queue can fail. Register the entire wake-up after commit.
+	frappe.db.after_commit.add(_wake_worker)
+
+
+def _wake_worker():
+	try:
+		frappe.enqueue("frappe_offline_changes.offline_changes.processing.drain_queue")
+	except Exception:
+		frappe.logger("frappe_offline_changes").exception(
+			"Could not wake worker; scheduled recovery will retry"
+		)
+
+
 def process_batch(batch_id: str):
-	"""Apply the changes of a batch the session user sent, in the order they were captured."""
-	# The queue is read here for its own author: users hold no right on the queue itself
-	for name in frappe.get_all(
-		"Offline Change",
-		filters={"batch_id": batch_id, "status": "Received", "user": frappe.session.user},
-		order_by="batch_index asc",
-		pluck="name",
-	):
-		process(frappe.get_doc("Offline Change", name))
+	"""Entry point for batch jobs enqueued before the upgrade."""
+	drain_queue()
 
 
 def process_waiting(names: list[str]):
-	"""Apply the changes that waited for another one, each as the user who sent it."""
+	"""Entry point for dependency jobs enqueued before the upgrade."""
+	drain_queue()
+
+
+def drain_queue():
+	"""Claim the oldest ready change, regardless of which submission woke the worker.
+
+	The locking read waits for the head of the queue. Skipping locked rows here would
+	let a later receipt overtake an earlier one. Bound the transaction per job.
+	"""
 	session_user = frappe.session.user
+	deadline = monotonic() + 5
 	try:
-		for name in names:
-			change = frappe.get_doc("Offline Change", name)
-			if change.status != "Received":
-				continue
-			# The change was authenticated as this user when the device sent it, and is applied with the rights it
-			# would have had in its own batch
-			# nosemgrep: frappe-semgrep-rules.rules.security.frappe-setuser -- reviewed: the user is read from the queue row, which only this module writes, and the session user is restored below
+		for _ in range(25):
+			name = frappe.db.get_value(
+				"Offline Change",
+				{"status": "Received"},
+				order_by="receipt_number asc, received_on asc, batch_index asc, creation asc, name asc",
+				for_update=True,
+			)
+			if not name:
+				return
+			change = frappe.get_doc("Offline Change", name, for_update=True)
+			# nosemgrep: frappe-semgrep-rules.rules.security.frappe-setuser -- stored authenticated sender
 			frappe.set_user(change.user)
 			process(change)
+			if monotonic() >= deadline:
+				break
+		enqueue_processing()
+	except (frappe.QueryDeadlockError, frappe.QueryTimeoutError) as error:
+		raise frappe.RetryBackgroundJobError from error
 	finally:
-		# nosemgrep: frappe-semgrep-rules.rules.security.frappe-setuser -- reviewed: restores the user the job started as
+		# nosemgrep: frappe-semgrep-rules.rules.security.frappe-setuser -- restore job identity
 		frappe.set_user(session_user)
 
 
 def process(change):
 	"""Apply one received change as the session user, and record what became of it."""
-	frappe.db.savepoint(SAVEPOINT)
+	change.flags.resuming_dependency = bool(change.depends_on)
+	change.depends_on = None
 	try:
-		_apply(change)
+		with change_savepoint():
+			_apply(change)
+	except frappe.QueryDeadlockError, frappe.QueryTimeoutError:
+		# Let the job roll back. Scheduled recovery can claim this receipt again.
+		raise
 	except frappe.PermissionError as error:
-		frappe.db.rollback(save_point=SAVEPOINT)
 		change.situation = NO_ACCESS
 		_stop(change, "Refused", cstr(error) or _("You may not make this change"))
 	except Exception as error:
-		frappe.db.rollback(save_point=SAVEPOINT)
 		_stop(change, "Failed", cstr(error))
 	finally:
 		# What the record's own validation said is kept on the change, not shown to whoever runs the job
 		clear_messages()
 	_save(change)
+	if change.status == "Applied" and change.operation == "Create":
+		release_dependents(change)
 
 
 def resolve(change) -> bool:
@@ -102,18 +139,57 @@ def resolve(change) -> bool:
 
 	False when the server's values moved again and a conflict has no choice yet: the rows are brought up to
 	date and nothing is applied."""
-	_apply(change, reviewing=True)
-	if change.status == "Resolved":
-		change.resolved_by, change.resolved_on = frappe.session.user, now_datetime()
-	_save(change)
-	if change.flags.choice_missing:
-		return False
-	_release(change)
-	return True
+	with change_savepoint():
+		_apply(change, reviewing=True)
+		if change.status == "Resolved":
+			change.resolved_by, change.resolved_on = frappe.session.user, now_datetime()
+		_save(change)
+		if change.status == "Resolved" and change.operation == "Create":
+			release_dependents(change)
+		return change.status == "Resolved"
+
+
+def _validate_pairs(fields):
+	if not isinstance(fields, dict):
+		frappe.throw(_("Changed fields must be supplied by name."))
+	for fieldname, pair in fields.items():
+		if not isinstance(pair, dict) or not {"from", "to"} <= pair.keys():
+			frappe.throw(_("Field {0} needs both a from value and a to value.").format(fieldname))
+
+
+def validate_update(payload):
+	_validate_pairs(payload.get("fields", {}))
+	tables = payload.get("rows", {})
+	if not isinstance(tables, dict):
+		frappe.throw(_("Child tables must be supplied by name."))
+	for fieldname, operations in tables.items():
+		if not isinstance(operations, dict) or operations.keys() - {"added", "changed", "removed"}:
+			frappe.throw(_("Invalid row operations for table {0}.").format(fieldname))
+		added = operations.get("added", [])
+		changed = operations.get("changed", {})
+		removed = operations.get("removed", [])
+		if not isinstance(added, list) or not all(isinstance(row, dict) for row in added):
+			frappe.throw(_("Added rows in {0} must be a list of records.").format(fieldname))
+		if not isinstance(changed, dict) or not isinstance(removed, (list, dict)):
+			frappe.throw(_("Changed and removed rows in {0} must identify their rows.").format(fieldname))
+		if not all(isinstance(name, str) and name for name in removed):
+			frappe.throw(_("A removed row in {0} has no row name.").format(fieldname))
+		if isinstance(removed, dict) and not all(isinstance(row, dict) for row in removed.values()):
+			frappe.throw(_("Removed row snapshots in {0} must be records.").format(fieldname))
+		names = [row["name"] for row in added if row.get("name") is not None]
+		if not all(isinstance(name, str) and name for name in names):
+			frappe.throw(_("An added row in {0} has an invalid row name.").format(fieldname))
+		if len(names) != len(set(names)) or set(names).intersection(changed.keys() | set(removed)):
+			frappe.throw(_("An added row in {0} is named more than once.").format(fieldname))
+		if changed.keys() & set(removed):
+			frappe.throw(_("A row in {0} cannot be changed and removed together.").format(fieldname))
+		for fields in changed.values():
+			_validate_pairs(fields)
 
 
 def field_rows(doctype: str, payload: dict) -> list[dict]:
 	"""The rows of a change: one per field the device changed, in the record and in its child tables."""
+	validate_update(payload)
 	meta = frappe.get_meta(doctype)
 	rows = [_field_row(meta, fieldname, pair) for fieldname, pair in (payload.get("fields") or {}).items()]
 	for table_field, operations in (payload.get("rows") or {}).items():
@@ -145,6 +221,8 @@ def _apply(change, reviewing=False):
 	if change.operation != "Create":
 		created = _created_offline(change.reference_doctype, name)
 		if created and created.name != change.name:
+			if created.status == "Rejected":
+				frappe.throw(_("The offline creation this change depends on was rejected"))
 			if created.status in OPEN:
 				return _hold(
 					change, _("The record this change is for has not been created yet"), created.name
@@ -158,29 +236,49 @@ def _apply(change, reviewing=False):
 
 def _create(change, payload, name, reviewing):
 	doctype = change.reference_doctype
-	values = _plain(payload.get("values") or {})
+	values = payload.get("values") or {}
 	change.situation = NEW
-	_set_scope(change, None, values)
 	if name and frappe.db.exists(doctype, name):
 		frappe.throw(_("A record named {0} already exists").format(name))
-	waits_for = _point_links(frappe.get_meta(doctype), values)
-	if waits_for:
-		return _hold(change, _("A record this one refers to has not been created yet"), waits_for)
-
-	doc = frappe.get_doc({"doctype": doctype, **values})
-	if name:
-		# Kept by Frappe where the DocType is named by UUID or by hand; replaced by the server's name elsewhere
-		doc.name = name
-	custom = extension(doctype, "apply")
-	if custom:
-		custom(doc=doc, values=values, rows={}, change=change)
+	creator = extension(doctype, "create")
+	if creator:
+		doc = _run_create_action(doctype, creator, payload)
+		_set_scope(change, doc.name)
 	else:
-		doc.insert()
-	change.applied_to = doc.name
-	_stop(change, "Resolved" if reviewing else "Applied")
+		meta = frappe.get_meta(doctype)
+		values = _record_values(meta, values)
+		_set_scope(change, None, values)
+		waits_for = _point_links(meta, values)
+		if waits_for:
+			return _hold(change, _("A record this one refers to has not been created yet"), waits_for)
+		doc = frappe.get_doc({"doctype": doctype, **values})
+		if name:
+			doc.name = name
+		custom = extension(doctype, "apply")
+		if custom:
+			custom(doc=doc, values=values, rows={}, change=change)
+		else:
+			doc.insert()
 	after_create = extension(doctype, "after_create")
 	if after_create:
 		after_create(doc=doc, change=change)
+	change.applied_to = doc.name
+	_stop(change, "Resolved" if reviewing else "Applied")
+
+
+def _run_create_action(doctype, creator, payload):
+	values = payload["values"]
+	if payload.get("rows") or payload.get("fields"):
+		frappe.throw(_("Send the inputs for creating {0} in values.").format(_(doctype)))
+	try:
+		signature(creator).bind(**values)
+	except TypeError as error:
+		frappe.throw(_("Invalid inputs for creating {0}: {1}").format(_(doctype), error))
+	# Whitelisted functions normally validate argument types only in a request or a test.
+	created = validate_argument_types(creator)(**values)
+	if not isinstance(created, str) or not created:
+		frappe.throw(_("The creation action for {0} must return the saved record name.").format(_(doctype)))
+	return frappe.get_doc(doctype, created)
 
 
 def _delete(change, payload, name, reviewing):
@@ -188,8 +286,10 @@ def _delete(change, payload, name, reviewing):
 	if not frappe.db.exists(doctype, name):
 		change.situation = change.situation or UNCHANGED
 		return _stop(change, "Resolved" if reviewing else "Applied", _("The record was already deleted"))
-	doc = frappe.get_doc(doctype, name)
+	doc = frappe.get_doc(doctype, name, for_update=True)
 	_set_scope(change, name)
+	if not _review_version(change, doc, reviewing):
+		return
 	if not reviewing and _moved(change, doc):
 		change.situation = DELETED_ON_DEVICE
 		return _hold(change, _("The record was changed on the server after the device read it"))
@@ -200,6 +300,8 @@ def _delete(change, payload, name, reviewing):
 
 
 def _update(change, payload, name, reviewing):
+	# Receipts already queued before an upgrade must meet the same contract as new ones.
+	validate_update(payload)
 	doctype = change.reference_doctype
 	scope = _set_scope(change, name)
 
@@ -208,6 +310,8 @@ def _update(change, payload, name, reviewing):
 		rule = find_rule(REPLACED, doctype, scope=scope)
 		change.situation, change.rule = REPLACED, rule and rule.name
 		if not reviewing and (not rule or rule.outcome == HOLD):
+			if frappe.db.exists(doctype, successor):
+				_review_version(change, frappe.get_doc(doctype, successor, for_update=True), False)
 			return _hold(change, _("The record was replaced by {0} on the server").format(successor))
 		name = successor
 		scope = _set_scope(change, name)
@@ -226,15 +330,25 @@ def _update(change, payload, name, reviewing):
 			)
 		return _hold(change, _("The record was deleted on the server"))
 
-	doc = frappe.get_doc(doctype, name)
+	doc = frappe.get_doc(doctype, name, for_update=True)
 	if not doc.has_permission("write"):
 		raise frappe.PermissionError(_("You may not change this record"))
+	moved = _moved(change, doc)
+	structural = _structural_changes(doc, payload.get("rows", {}))
 	entries = _compare(change, doc, payload)
+	if not _review_version(change, doc, reviewing):
+		return
 	conflicts = [entry for entry in entries if entry.row.conflict]
+	if not reviewing and change.flags.resuming_dependency and _applied_out_of_turn(change, name):
+		return _hold(
+			change, _("A later change was applied while this change waited. Review the current record.")
+		)
+
+	if not reviewing and moved and _hold_changed_removals(change, doc, payload.get("rows") or {}):
+		return
 
 	if reviewing:
 		if any(not entry.row.resolution for entry in conflicts):
-			change.flags.choice_missing = True
 			return
 	elif conflicts:
 		change.situation = SAME_FIELD
@@ -247,29 +361,111 @@ def _update(change, payload, name, reviewing):
 				entry.row.outcome = "Held"
 			change.rule = held[0].row.rule
 			return _hold(change, _("A field was changed on the server after the device read it"))
-		change.rule, change.has_lost_values = conflicts[0].row.rule, 1
-	elif _moved(change, doc) and change.situation != REPLACED:
+		change.rule = conflicts[0].row.rule
+	elif moved and change.situation != REPLACED:
 		rule = find_rule(DIFFERENT_FIELDS, doctype, scope=scope)
 		change.situation, change.rule = DIFFERENT_FIELDS, rule and rule.name
-		if not rule or rule.outcome == HOLD:
+		needs_write = bool(structural) or any(entry.outcome == "Applied" for entry in entries)
+		if needs_write and (not rule or rule.outcome == HOLD):
 			return _hold(
 				change, _("Other fields of the record were changed on the server after the device read it")
 			)
 	else:
 		change.situation = change.situation or UNCHANGED
 
-	values, rows = _chosen(entries, reviewing)
+	values, rows = _chosen(entries, reviewing, structural)
 	waits_for = _point_links(doc.meta, values)
 	if waits_for:
 		return _hold(change, _("A record this one refers to has not been created yet"), waits_for)
-	for table_field, operations in (payload.get("rows") or {}).items():
-		_table(doc.meta, table_field)
-		for kind in ("added", "removed"):
-			if operations.get(kind):
-				rows.setdefault(table_field, {})[kind] = operations[kind]
 	_save_record(doc, values, rows, change)
+	for entry in entries:
+		entry.row.outcome = entry.outcome
+	change.has_lost_values = int(bool(conflicts))
 	change.applied_to = doc.name
 	_stop(change, "Resolved" if reviewing else "Applied")
+
+
+def _structural_changes(doc, tables):
+	"""Plan actual additions and removals against the locked parent."""
+	rows = {}
+	writable = doc.get_permlevel_access("write")
+	for fieldname, operations in tables.items():
+		table = _table(doc.meta, fieldname)
+		if table.permlevel not in writable:
+			raise frappe.PermissionError(_("You may not change the field {0}").format(_(table.label)))
+		added = operations.get("added", [])
+		existing = {row.name for row in doc.get(fieldname)}
+		removed = [name for name in operations.get("removed", []) if name in existing]
+		if added or removed:
+			rows[fieldname] = {"added": added, "removed": removed}
+	return rows
+
+
+def _hold_changed_removals(change, doc, tables):
+	"""Compare a removed row with the device's snapshot before discarding the entire row."""
+	for fieldname, operations in tables.items():
+		removed = operations.get("removed")
+		if not removed:
+			continue
+		_table(doc.meta, fieldname)
+		disputed = []
+		for row in doc.get(fieldname):
+			if row.name not in removed:
+				continue
+			# Older devices sent only row names. A partial snapshot also needs a
+			# reviewer if the parent changed, since the unseen fields could differ.
+			base = removed.get(row.name) if isinstance(removed, dict) else None
+			if not isinstance(base, dict) or any(
+				df.fieldname not in base or not _same(row.get(df.fieldname), base[df.fieldname], df)
+				for df in row.meta.fields
+				if df.fieldtype not in no_value_fields + table_fields and not df.is_virtual
+			):
+				disputed.append(row.name)
+		if disputed:
+			change.situation = "Row removed on device, record changed on server"
+			_hold(
+				change,
+				_(
+					"Review the removal of rows {0} from {1}. The record changed while the device was offline."
+				).format(", ".join(disputed), fieldname),
+			)
+			return True
+	return False
+
+
+def _applied_out_of_turn(change, name):
+	"""An older change can become ready again after newer edits were applied."""
+	queue = frappe.qb.DocType("Offline Change")
+	later = (queue.receipt_number > (change.receipt_number or 0)) | (
+		(queue.receipt_number == (change.receipt_number or 0)) & (queue.batch_index > change.batch_index)
+	)
+	return bool(
+		(
+			frappe.qb.from_(queue)
+			.select(queue.name)
+			.where(
+				(queue.reference_doctype == change.reference_doctype)
+				& (queue.applied_to == name)
+				& (queue.operation == "Update")
+				& queue.status.isin(("Applied", "Resolved"))
+				& later
+			)
+			.limit(1)
+		).run()
+	)
+
+
+def _review_version(change, doc, reviewing):
+	"""Bind approval to the target and version seen when the change was held."""
+	version = sha256(f"{doc.name}/{doc.modified}".encode()).hexdigest()
+	previous = change.review_version
+	change.review_version = version
+	if reviewing and previous != version:
+		for row in change.field_changes:
+			row.resolution = row.resolved_value = None
+		_hold(change, _("The target record changed. Review its current values before applying."))
+		return False
+	return True
 
 
 def _compare(change, doc, payload) -> list[frappe._dict]:
@@ -289,39 +485,43 @@ def _compare(change, doc, payload) -> list[frappe._dict]:
 		if df.permlevel not in writable:
 			raise frappe.PermissionError(_("You may not change the field {0}").format(_(df.label)))
 
-		entry = frappe._dict(row=row, target=target, value=pair.get("to"), decision=None)
-		if target is None:
-			# The row was removed on the server: the device's value has nowhere to go without a person
-			row.conflict, row.server_value, entry.same = 1, None, False
+		base, submitted = pair["from"], pair["to"]
+		server = target.get(row.fieldname) if target is not None else None
+		if target is not None and _same(server, submitted, df):
+			outcome, conflict = "Same", False
+		elif _same(base, submitted, df):
+			# A full client form may include a field the user left alone.
+			outcome, conflict = "Server kept", False
 		else:
-			server = target.get(row.fieldname)
-			entry.same = _same(server, pair.get("to"), df)
-			row.conflict = int(not entry.same and not _same(server, pair.get("from"), df))
-			row.server_value = _text(server)
+			outcome, conflict = "Applied", target is None or not _same(server, base, df)
+		row.conflict = int(conflict)
+		row.server_value = _text(server) if target is not None else None
+		entry = frappe._dict(row=row, target=target, value=submitted, decision=None, outcome=outcome)
 		row.server_changed_by = doc.modified_by if row.conflict else None
 		row.server_changed_on = doc.modified if row.conflict else None
 		entries.append(entry)
 	return entries
 
 
-def _chosen(entries, reviewing) -> tuple[dict, dict]:
+def _chosen(entries, reviewing, rows) -> tuple[dict, dict]:
 	"""The values to write: the rule's outcome per conflict, or the reviewer's choice per field."""
-	values, rows = {}, {}
+	values = {}
 	for entry in entries:
 		row, value = entry.row, entry.value
 		if reviewing and row.resolution == "Other":
 			value = row.resolved_value
+			entry.outcome = "Applied"
 		elif (reviewing and row.resolution == "Server") or entry.decision == "Server value stays":
-			row.outcome = "Server kept"
+			entry.outcome = "Server kept"
 			continue
-		elif entry.same and not (reviewing and row.resolution):
-			row.outcome = "Same"
+		elif reviewing and row.resolution == "Device":
+			entry.outcome = "Applied"
+		elif entry.outcome != "Applied":
 			continue
 		if entry.target is None:
 			frappe.throw(
 				_("Row {0} no longer exists. Keep the server's value for its fields.").format(row.row_name)
 			)
-		row.outcome = "Applied"
 		if row.table_field:
 			rows.setdefault(row.table_field, {}).setdefault("changed", {}).setdefault(row.row_name, {})[
 				row.fieldname
@@ -346,25 +546,39 @@ def _save_record(doc, values, rows, change):
 			for row in doc.get(table_field, {"name": row_name}):
 				row.update(changed)
 		for added in operations.get("added") or []:
-			doc.append(table_field, _plain(added, keep=("name",)))
+			child_meta = frappe.get_meta(_table(doc.meta, table_field).options)
+			row = doc.append(table_field, _record_values(child_meta, added, keep_name=True))
+			if row.name and frappe.db.exists(row.doctype, row.name):
+				frappe.throw(_("Row {0} already exists.").format(row.name))
+			# Frappe treats a supplied name as an existing row unless the row is marked new.
+			row.set("__islocal", 1)
 	doc.save()
 
 
-def _release(change):
-	"""Send back to the job the changes that waited for this one."""
-	waiting = frappe.get_all(
-		"Offline Change", filters={"depends_on": change.name, "status": "Held"}, pluck="name"
-	)
-	for name in waiting:
-		frappe.db.set_value(
-			"Offline Change", name, {"status": "Received", "depends_on": None, "message": None}
-		)
-	if waiting:
-		frappe.enqueue(
-			"frappe_offline_changes.offline_changes.processing.process_waiting",
-			names=waiting,
-			enqueue_after_commit=True,
-		)
+def release_dependents(change):
+	"""Make a dependency transition and its waiting changes durable together."""
+	waiting = {"depends_on": change.name, "status": "Held"}
+	if frappe.db.get_value("Offline Change", waiting, for_update=True):
+		frappe.db.set_value("Offline Change", waiting, {"status": "Received", "message": None})
+		enqueue_processing()
+
+
+def recover_queue():
+	"""Also recover dependencies completed by an older worker before this upgrade."""
+	child = frappe.qb.DocType("Offline Change")
+	parent = child.as_("dependency")
+	completed = (
+		frappe.qb.from_(child)
+		.join(parent)
+		.on(child.depends_on == parent.name)
+		.select(parent.name)
+		.distinct()
+		.where((child.status == "Held") & parent.status.isin(("Applied", "Resolved", "Rejected")))
+		.limit(25)
+	).run(as_dict=True)
+	for change in completed:
+		release_dependents(change)
+	drain_queue()
 
 
 def _created_offline(doctype, name) -> frappe._dict | None:
@@ -374,8 +588,9 @@ def _created_offline(doctype, name) -> frappe._dict | None:
 	return frappe.db.get_value(
 		"Offline Change",
 		{"operation": "Create", "reference_doctype": doctype, "reference_name": name},
-		["name", "status", "applied_to"],
+		["name", "status", "applied_to", "user"],
 		as_dict=True,
+		for_update=True,
 	)
 
 
@@ -388,6 +603,8 @@ def _point_links(meta, values) -> str | None:
 		created = _created_offline(df.options, value) if value and isinstance(value, str) else None
 		if not created:
 			continue
+		if created.status == "Rejected":
+			frappe.throw(_("A linked offline creation was rejected"))
 		if created.status in OPEN:
 			return created.name
 		values[df.fieldname] = created.applied_to or value
@@ -414,11 +631,13 @@ def _moved(change, doc) -> bool:
 	"""Whether the record changed on the server after the device read it."""
 	if change.base_modified:
 		return get_datetime(change.base_modified) != get_datetime(doc.modified)
-	# A record the device created offline and changed before it first sent it: the device never read a version
-	# from the server, so the record has moved only if someone else has saved it since
-	if not _created_offline(change.reference_doctype, change.reference_name):
+	# The initial insert is the only known baseline for a client that never read a server version.
+	created = _created_offline(change.reference_doctype, change.reference_name)
+	if not created or created.user != change.user or created.status not in ("Applied", "Resolved"):
 		frappe.throw(_("The change does not say which version of the record the device read"))
-	return doc.modified_by != change.user
+	return str(created.applied_to) != str(doc.name) or get_datetime(doc.modified) != get_datetime(
+		doc.creation
+	)
 
 
 def _same(a, b, df) -> bool:
@@ -438,10 +657,27 @@ def _text(value) -> str:
 	return frappe.as_json(value, indent=None) if isinstance(value, dict | list) else cstr(value)
 
 
-def _plain(values: dict, keep: tuple = ()) -> dict:
-	"""The values a device may set: not the name, the owner, the dates or the place of a row in its record."""
-	fixed = set(default_fields + child_table_fields) - set(keep)
-	return {key: value for key, value in values.items() if key not in fixed}
+def _record_values(meta, values, *, keep_name=False):
+	"""Build document input from its fields. Document state and ORM flags belong to the server."""
+	if not isinstance(values, dict):
+		frappe.throw(_("Expected a record for {0}.").format(_(meta.name)))
+	result = {}
+	for key, value in values.items():
+		if key == "name" and keep_name:
+			result[key] = value
+			continue
+		if key in default_fields or key in child_table_fields or key.startswith("__"):
+			continue
+		df = meta.get_field(key)
+		if not df or (df.fieldtype in no_value_fields and df.fieldtype not in table_fields):
+			frappe.throw(_("{0} has no field {1} that can be changed").format(_(meta.name), key))
+		if df.fieldtype in table_fields:
+			if not isinstance(value, list):
+				frappe.throw(_("Child table {0} must contain a list of records.").format(key))
+			child_meta = frappe.get_meta(df.options)
+			value = [_record_values(child_meta, row, keep_name=True) for row in value]
+		result[key] = value
+	return result
 
 
 def _hold(change, message, depends_on=None):
