@@ -8,6 +8,7 @@ This app knows no DocType but its own. An app whose records are changed offline 
                         "replaced_by": "app.module.replaced_by",  # (doctype, name) -> name | None
                         "create": "app.module.create",  # (**values) -> saved record name, in this transaction
                         "create_scope": "app.module.create_scope",  # (values) -> review scope for that action
+                        "check": "app.module.check",  # (doc, change): raises to refuse an update or a deletion
                         "apply": "app.module.apply",  # (doc, values, rows, change): saves the change itself
                         "after_create": "app.module.after_create",  # (doc, change)
                 }
@@ -15,7 +16,10 @@ This app knows no DocType but its own. An app whose records are changed offline 
         offline_change_reviewer_scopes = "app.module.scopes"  # (user) -> [(scope_doctype, scope_name)]
 
 The scope is the business unit a record belongs to: it narrows a conflict rule, and it decides which
-reviewers see a change.
+reviewers see a change. `check` is the owning app's own rule on changing an existing record from a device, asked
+before an update or a deletion is compared, held or applied, whether the sender's change arrives or a reviewer
+resolves it: what the app refuses raises frappe.PermissionError, and the change is refused. Frappe's permissions
+still apply after it.
 
 Where the answer is a field of the record, no code is needed: Offline Change Settings names, per DocType, the
 link field that holds the scope and the one that holds the record's replacement, and Offline Review Scope

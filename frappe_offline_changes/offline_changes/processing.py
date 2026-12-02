@@ -288,6 +288,7 @@ def _delete(change, payload, name, reviewing):
 		return _stop(change, "Resolved" if reviewing else "Applied", _("The record was already deleted"))
 	doc = frappe.get_doc(doctype, name, for_update=True)
 	_set_scope(change, name)
+	_check(change, doc)
 	if not _review_version(change, doc, reviewing):
 		return
 	if not reviewing and _moved(change, doc):
@@ -297,6 +298,13 @@ def _delete(change, payload, name, reviewing):
 	frappe.delete_doc(doctype, name)
 	change.applied_to = name
 	_stop(change, "Resolved" if reviewing else "Applied")
+
+
+def _check(change, doc):
+	"""The owning app's own rule on changing this record from a device, if it has one: it raises to refuse."""
+	check = extension(change.reference_doctype, "check")
+	if check:
+		check(doc=doc, change=change)
 
 
 def _update(change, payload, name, reviewing):
@@ -333,6 +341,7 @@ def _update(change, payload, name, reviewing):
 	doc = frappe.get_doc(doctype, name, for_update=True)
 	if not doc.has_permission("write"):
 		raise frappe.PermissionError(_("You may not change this record"))
+	_check(change, doc)
 	moved = _moved(change, doc)
 	structural = _structural_changes(doc, payload.get("rows", {}))
 	entries = _compare(change, doc, payload)

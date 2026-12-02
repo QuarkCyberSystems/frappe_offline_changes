@@ -142,6 +142,7 @@ This app knows no DocType but its own. Where the scope and the replacement are f
 | `replaced_by` | Has this record been replaced by another, a duplicate merged for example |
 | `create` | Which business action accepts the named `values` and returns the saved record name. It must perform its database writes in the caller’s transaction and enforce the acting user’s permissions |
 | `create_scope` | Which scope should review the action while it is waiting or if it fails. The resolver receives the action’s `values` and checks the sender’s access |
+| `check` | May this change be made to an existing record, by the app's own rule: asked before an update or a deletion, it raises `frappe.PermissionError` to refuse. Frappe's permissions still apply after it |
 | `apply` | How is a change saved, where the document API is not the right entry point |
 | `after_create` | What follows a creation |
 | `offline_change_reviewer_scopes` | Which scopes does this reviewer handle, in place of the Offline Review Scope list |

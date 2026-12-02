@@ -42,6 +42,15 @@ def reviews(user):
 	return list(REVIEWS)
 
 
+# What the app owning ToDo would refuse to change from a device, whatever Frappe's permissions allow
+LOCKED = set()
+
+
+def check(doc, change):
+	if doc.name in LOCKED:
+		raise frappe.PermissionError("This to-do is locked by the app that owns it")
+
+
 class TestOfflineChanges(IntegrationTestCase):
 	def setUp(self):
 		settings = frappe.get_single("Offline Change Settings")
@@ -58,6 +67,7 @@ class TestOfflineChanges(IntegrationTestCase):
 		install.add_rules()
 		REPLACED.clear()
 		REVIEWS.clear()
+		LOCKED.clear()
 		self.addCleanup(frappe.set_user, "Administrator")
 
 	# What a device does
@@ -282,6 +292,31 @@ class TestOfflineChanges(IntegrationTestCase):
 			self.assertEqual(change.status, "Held")
 			self.assertTrue(change.resolve())
 			self.assertEqual(self.value(kept, "priority"), "Low")
+
+	def test_the_owning_apps_check_refuses_an_update_or_a_deletion_before_anything_else(self):
+		with self.patch_hooks({"offline_changes": {"ToDo": {"check": [f"{HERE}.check"]}}}):
+			locked, free = self.todo(), self.todo()
+			LOCKED.add(locked.name)
+			deletion = {
+				"change_id": "delete-locked",
+				"operation": "Delete",
+				"doctype": "ToDo",
+				"name": locked.name,
+				"base_modified": str(locked.modified),
+			}
+			# The locked record moved on the server too: the check refuses before any conflict is weighed
+			frappe.get_doc("ToDo", locked.name).update({"date": "2026-12-01"}).save()
+			update, deleted, allowed = self.send(
+				self.update(locked, priority=("Medium", "High")),
+				deletion,
+				self.update(free, priority=("Medium", "High")),
+			)
+		self.assertEqual((update.status, deleted.status, allowed.status), ("Refused", "Refused", "Applied"))
+		self.assertIn("locked", update.message)
+		self.assertIn("locked", deleted.message)
+		self.assertTrue(frappe.db.exists("ToDo", locked.name))
+		self.assertEqual(self.value(locked, "priority"), "Medium")
+		self.assertEqual(self.value(free, "priority"), "High")
 
 	def test_a_deletion_is_made_only_of_a_record_nobody_changed(self):
 		todo = self.todo()
