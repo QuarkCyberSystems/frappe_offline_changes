@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Offline Changes user guide</title>
+<style>
+:root { --accent: #287aba; --ink: #22252b; --muted: #5c5f63; --line: #dddede; --soft: #f5f7f7; --note: #dff1ff; }
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body { margin: 0; font: 16px/1.6 "Noto Sans", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: var(--ink); background: #fff; }
+main { max-width: 1080px; margin: 0 auto; padding: 32px 24px 80px; }
+h1, h2, h3 { font-family: "DM Sans", "Noto Sans", system-ui, sans-serif; font-weight: 500; line-height: 1.2; color: #04070d; }
+h1 { font-size: 40px; margin: 0 0 8px; letter-spacing: -0.01em; }
+.lede { font-size: 19px; color: var(--muted); margin: 0 0 24px; max-width: 46em; }
+.rule { width: 80px; height: 5px; background: var(--accent); margin: 0 0 20px; }
+h2 { font-size: 28px; margin: 64px 0 12px; padding-top: 8px; display: flex; align-items: center; gap: 12px; }
+h2::before { content: ""; width: 12px; height: 12px; background: var(--accent); flex: none; }
+h3 { font-size: 20px; margin: 40px 0 8px; }
+p, li { max-width: 46em; }
+a { color: #017698; font-weight: 600; }
+b { font-weight: 600; }
+.note { background: var(--note); border-left: 4px solid var(--accent); padding: 14px 18px; margin: 20px 0; max-width: 46em; }
+.note p { margin: 0; }
+.note p + p { margin-top: 8px; }
+nav.toc { background: var(--soft); padding: 18px 24px; margin: 28px 0 0; columns: 2 280px; column-gap: 32px; }
+nav.toc h2 { all: unset; display: block; font-family: "DM Sans", "Noto Sans", sans-serif; font-weight: 600; margin-bottom: 8px; column-span: all; }
+nav.toc ol { margin: 0; padding-left: 20px; }
+nav.toc li { break-inside: avoid; margin: 2px 0; }
+nav.toc ol ol { padding-left: 18px; font-size: 15px; }
+nav.toc a { font-weight: 500; text-decoration: none; }
+nav.toc a:hover { text-decoration: underline; }
+.steps { display: grid; gap: 28px 24px; margin: 18px 0 8px; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); }
+.steps.wide { grid-template-columns: 1fr; gap: 36px; }
+figure { margin: 0; break-inside: avoid; }
+figure a { display: block; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; background: var(--soft); }
+figure img { display: block; width: 100%; height: auto; }
+figcaption { margin-top: 10px; font-size: 15px; line-height: 1.5; color: var(--ink); }
+figcaption .n { display: inline-block; min-width: 22px; height: 22px; padding: 0 6px; margin-right: 6px; border-radius: 11px; background: var(--ink); color: #fff; font-size: 12px; font-weight: 600; line-height: 22px; text-align: center; }
+table { border-collapse: collapse; margin: 16px 0; width: 100%; max-width: 60em; font-size: 15px; }
+th, td { text-align: left; vertical-align: top; padding: 8px 12px; border-bottom: 1px solid var(--line); }
+th { font-weight: 600; background: var(--soft); }
+.badge { display: inline-block; padding: 1px 9px; border-radius: 999px; font-size: 13px; font-weight: 500; white-space: nowrap; }
+.gray { background: #e9eaea; } .blue { background: #dff1ff; color: #0e568d; } .green { background: #dcf5e5; color: #095f3a; }
+.amber { background: #ffecdb; color: #82360c; } .red { background: #f9e2e2; color: #921f1c; }
+footer { margin-top: 72px; padding-top: 16px; border-top: 1px solid var(--line); font-size: 14px; color: var(--muted); }
+@media print {
+  main { max-width: none; padding: 0; }
+  nav.toc { display: none; }
+  h2 { break-before: page; margin-top: 0; }
+  h3, figure, table, .note { break-inside: avoid; }
+  figure a { border-color: #b2b4b5; }
+  a { color: inherit; text-decoration: none; }
+  .steps { grid-template-columns: repeat(3, 1fr); }
+  .steps.wide { grid-template-columns: 1fr; }
+}
+</style>
+</head>
+<body>
+<main>
+<header>
+<h1>Offline Changes user guide</h1>
+<p class="lede">Reviewing the changes that clients captured offline, and setting up how they are received.</p>
+<div class="rule" aria-hidden="true"></div>
+<div class="note"><p>For reviewers and system managers. How a client sends changes is described in the app's
+	README.</p><p>The pictures were taken on a development site, with ToDo records changed by a test client.</p></div>
+</header>
+<nav class="toc" aria-label="Contents"><h2>Contents</h2><ol><li><a href="#about">What the app does</a><ol><li><a href="#who">Who does what</a></li></ol></li><li><a href="#queue">The changes to look at</a><ol><li><a href="#find">Find them</a></li><li><a href="#statuses">What each status means</a></li><li><a href="#read">Read a change</a></li></ol></li><li><a href="#decide">Deciding</a><ol><li><a href="#resolve">Resolve a change</a></li><li><a href="#reject">Reject a change</a></li><li><a href="#close">Close a change applied over another value</a></li></ol></li><li><a href="#setup">Setting it up</a><ol><li><a href="#settings">Offline Change Settings</a></li><li><a href="#rules">Conflict rules</a></li><li><a href="#scopes">Review scopes</a></li></ol></li></ol></nav>
+<section id="about"><h2>What the app does</h2><p>Offline Changes receives the changes that client apps captured without a connection, such as a field app
+			reconnecting after a day's work. Each change is recorded in a queue before anything is done with it, then applied as
+			the user who made it, with the rights that user has when the change arrives.</p>
+			<p>When the record was changed on the server meanwhile, rules decide what happens: changes to different fields are
+			combined, and a change to the same field goes, by default, to the last to arrive. Every value that lost is kept until a
+			reviewer has seen it, and a rule can make a change wait for a reviewer instead.</p><h3 id="who">Who does what</h3><table><thead><tr><th>Who</th><th>What they do</th></tr></thead><tbody>
+					<tr><td>System Manager</td><td>Switches the app on, chooses which DocTypes clients may change, edits the conflict
+					rules and the review scopes, and sees every change.</td></tr>
+					<tr><td>Offline Change Reviewer</td><td>Sees the changes of the scopes they handle, and resolves, rejects or closes
+					them.</td></tr>
+					<tr><td>The sender</td><td>Never sees the queue. Their client app asks what became of each of their changes.</td></tr>
+					</tbody></table></section><section id="queue"><h2>The changes to look at</h2><h3 id="find">Find them</h3><p>Open the <b>Offline Changes</b> workspace. Its first card counts the changes waiting for a reviewer.</p><div class="steps wide">
+<figure><a href="01-workspace.png"><img src="01-workspace.png" alt="The workspace: the changes waiting, all changes, and the conflict rules." loading="lazy"></a><figcaption><span class="n">1</span>The workspace: the changes waiting, all changes, and the conflict rules.</figcaption></figure>
+<figure><a href="02-held-list.png"><img src="02-held-list.png" alt="Changes, filtered on Held: the changes waiting for you." loading="lazy"></a><figcaption><span class="n">2</span><b>Changes</b>, filtered on <b>Held</b>: the changes waiting for you.</figcaption></figure>
+</div><h3 id="statuses">What each status means</h3><table><thead><tr><th>Status</th><th>What it means</th><th>What you do</th></tr></thead><tbody>
+					<tr><td>Received</td><td>In the queue, being applied.</td><td>Nothing.</td></tr>
+					<tr><td>Applied</td><td>Applied to the record. If it replaced another value, <b>Holds a Value That Lost</b> is
+					ticked.</td><td>Look at the value that lost, then <b>Close</b>.</td></tr>
+					<tr><td>Held</td><td>Waits for a reviewer, by a rule or because the record was deleted.</td><td><b>Resolve</b> or
+					<b>Reject</b>.</td></tr>
+					<tr><td>Refused</td><td>The sender may no longer make this change, or the DocType is not open to clients.</td><td><b>Resolve</b>
+					(applied with your rights) or <b>Reject</b>.</td></tr>
+					<tr><td>Failed</td><td>The record's own validation refused it.</td><td><b>Resolve</b> once it can be saved, or
+					<b>Reject</b>.</td></tr>
+					<tr><td>Resolved</td><td>A reviewer applied it.</td><td>Nothing.</td></tr>
+					<tr><td>Rejected</td><td>A reviewer decided not to apply it, and said why.</td><td>Nothing.</td></tr>
+					</tbody></table><h3 id="read">Read a change</h3><p>A change says who sent it, from which source, when it was captured and when it was received, and the version of
+					the record the client started from. <b>Situation</b> says what was found on the server, <b>Rule</b> which rule
+					decided, and <b>Message</b> why it waits.</p><div class="steps wide">
+<figure><a href="03-held-change.png"><img src="03-held-change.png" alt="A held change, with the reason it waits at the top." loading="lazy"></a><figcaption><span class="n">1</span>A held change, with the reason it waits at the top.</figcaption></figure>
+<figure><a href="04-fields.png"><img src="04-fields.png" alt="Fields: for each field, the original value, the value submitted, the value on the server, and the outcome." loading="lazy"></a><figcaption><span class="n">2</span><b>Fields</b>: for each field, the original value, the value submitted, the value on the server, and the outcome.</figcaption></figure>
+</div></section><section id="decide"><h2>Deciding</h2><h3 id="resolve">Resolve a change</h3><p>Resolving applies the change, as you. For each field in conflict, choose the value the record keeps: the
+					client's (<b>Device</b>), the server's, or another you type. If the record changes again before you resolve, the
+					change shows the new values and asks you to choose again.</p><div class="steps wide">
+<figure><a href="05-choose-value.png"><img src="05-choose-value.png" alt="Open the field in conflict, and under Resolution choose the value the record keeps." loading="lazy"></a><figcaption><span class="n">1</span>Open the field in conflict, and under <b>Resolution</b> choose the value the record keeps.</figcaption></figure>
+<figure><a href="06-resolve-confirm.png"><img src="06-resolve-confirm.png" alt="Tap Resolve, then Yes: the change is applied with the values chosen." loading="lazy"></a><figcaption><span class="n">2</span>Tap <b>Resolve</b>, then <b>Yes</b>: the change is applied with the values chosen.</figcaption></figure>
+<figure><a href="07-resolved.png"><img src="07-resolved.png" alt="The change is Resolved, with who resolved it and when. The server&#x27;s value it replaced is kept: Close it once seen." loading="lazy"></a><figcaption><span class="n">3</span>The change is <b>Resolved</b>, with who resolved it and when. The server's value it replaced is kept: <b>Close</b> it once seen.</figcaption></figure>
+</div><h3 id="reject">Reject a change</h3><p>Rejecting leaves the record as it is. The sender's app shows your reason.</p><div class="steps wide">
+<figure><a href="08-reject-reason.png"><img src="08-reject-reason.png" alt="Tap Reject and give the reason." loading="lazy"></a><figcaption><span class="n">1</span>Tap <b>Reject</b> and give the reason.</figcaption></figure>
+<figure><a href="09-rejected.png"><img src="09-rejected.png" alt="The change is Rejected; the reason is kept as its message." loading="lazy"></a><figcaption><span class="n">2</span>The change is <b>Rejected</b>; the reason is kept as its message.</figcaption></figure>
+</div><h3 id="close">Close a change applied over another value</h3><p>A change applied over a value someone else had set keeps that value, so that nothing is lost unseen. Once you
+					have seen it, close the change: its values are then removed with the others after the days the settings say.</p><div class="steps wide">
+<figure><a href="10-applied-over.png"><img src="10-applied-over.png" alt="The change was applied over another value. Tap Close once you have seen it." loading="lazy"></a><figcaption><span class="n">1</span>The change was applied over another value. Tap <b>Close</b> once you have seen it.</figcaption></figure>
+<figure><a href="11-closed.png"><img src="11-closed.png" alt="Closed, it no longer waits for anyone." loading="lazy"></a><figcaption><span class="n">2</span>Closed, it no longer waits for anyone.</figcaption></figure>
+</div></section><section id="setup"><h2>Setting it up</h2><p>These screens are for system managers.</p><h3 id="settings">Offline Change Settings</h3><p>Turn on <b>Receive Changes Captured Offline</b>, and list each DocType clients may change, with whether they may
+					create, update or delete its records. A <b>Scope Field</b> names the business unit a record belongs to: it narrows a
+					rule and decides which reviewers see a change. A <b>Replaced-By Field</b> names the record that took this one's place,
+					a duplicate merged into another for example: a change follows it. Applied changes keep their values for the days
+					the settings say; the record's own history keeps them after that.</p><div class="steps wide">
+<figure><a href="12-settings.png"><img src="12-settings.png" alt="Offline Change Settings." loading="lazy"></a><figcaption><span class="n">1</span><b>Offline Change Settings</b>.</figcaption></figure>
+</div><h3 id="rules">Conflict rules</h3><p>One rule per situation is created at installation. A rule may be narrowed to a DocType, one of its fields, and a
+					scope; the narrowest rule that fits decides.</p>
+					<table><thead><tr><th>Situation</th><th>On a new site</th><th>A rule may say instead</th></tr></thead><tbody>
+					<tr><td>Different fields changed on each side</td><td>Merge</td><td>Hold for review</td></tr>
+					<tr><td>Same field changed to different values</td><td>Last to arrive wins, the other value kept</td><td>Server value stays, or Hold for review</td></tr>
+					<tr><td>Changed on the client, deleted on the server</td><td>Hold for review</td><td>Deletion stands</td></tr>
+					<tr><td>Changed on the client, replaced on the server by another record</td><td>Apply to the replacement</td><td>Hold for review</td></tr>
+					<tr><td>Deleted on the client, changed on the server</td><td>Hold for review</td><td>Not a rule</td></tr>
+					</tbody></table><div class="steps wide">
+<figure><a href="13-rules.png"><img src="13-rules.png" alt="Conflict Rule: the rules created at installation, and a narrower one." loading="lazy"></a><figcaption><span class="n">1</span><b>Conflict Rule</b>: the rules created at installation, and a narrower one.</figcaption></figure>
+<figure><a href="14-rule.png"><img src="14-rule.png" alt="A rule narrowed to one field: a priority changed on both sides waits for a reviewer." loading="lazy"></a><figcaption><span class="n">2</span>A rule narrowed to one field: a priority changed on both sides waits for a reviewer.</figcaption></figure>
+</div><h3 id="scopes">Review scopes</h3><p>A reviewer sees the changes of the scopes listed for them, and no other. An app that already knows who reviews
+					what may answer instead of this list. A change whose record belongs to no scope is seen by system managers only,
+					unless <b>Reviewers See Changes Without a Scope</b> is ticked in the settings.</p><div class="steps wide">
+<figure><a href="15-review-scope.png"><img src="15-review-scope.png" alt="Offline Review Scope: a reviewer, and the scope they handle." loading="lazy"></a><figcaption><span class="n">1</span><b>Offline Review Scope</b>: a reviewer, and the scope they handle.</figcaption></figure>
+</div></section>
+<footer>Offline Changes, a Frappe app.</footer>
+</main>
+</body>
+</html>
