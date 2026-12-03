@@ -13,6 +13,7 @@ description of what an offline app has to do:
 
 import time
 import uuid
+from datetime import UTC, datetime
 
 import requests
 
@@ -101,7 +102,8 @@ class Device:
 			"operation": operation,
 			"doctype": doctype,
 			"name": name,
-			"captured_on": time.strftime("%Y-%m-%d %H:%M:%S"),
+			# With its offset: the server puts it on the site's clock, whatever the zone this device is in
+			"captured_on": datetime.now(UTC).isoformat(timespec="seconds"),
 		}
 
 	def _keep(self, change: dict) -> str:

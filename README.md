@@ -73,7 +73,7 @@ The caller authenticates as a Frappe user. Only `changes` is required at the top
       "doctype": "ToDo",
       "name": "a1b2c3d4e5",
       "base_modified": "2026-11-17 09:12:44.120000",
-      "captured_on": "2026-11-18 14:03:10",
+      "captured_on": "2026-11-18T13:03:10Z",
       "fields": { "priority": { "from": "Medium", "to": "High" } }
     }
   ]
@@ -81,6 +81,7 @@ The caller authenticates as a Frappe user. Only `changes` is required at the top
 ```
 
 - `change_id` is generated on the client. A batch sent twice is applied once.
+- `captured_on` is when the change was made, in ISO 8601. Give its UTC offset (or `Z`): a device's time zone may not be the site's, and the server puts the time on the site's clock. A time without an offset is taken as the site's time.
 - `base_modified` is the record's `modified` when the client read it. Leave it empty for a record the client created and has not sent yet.
 - `scope`, optional, is the business unit the client believes the record belongs to. The server reads the scope from the record and uses this only when nothing is left of the record.
 - A creation sends `values` in place of `fields`. Where the DocType is named by UUID the client's name is kept; elsewhere the server names the record, and later changes sent under the client's name find it.

@@ -466,6 +466,17 @@ class TestOfflineChanges(IntegrationTestCase):
 		self.assertEqual(self.value(todo, "priority"), "Low")
 		self.assertEqual(frappe.db.count("Offline Change", {"change_id": device["change_id"]}), 1)
 
+	def test_a_capture_time_with_a_zone_is_put_on_the_sites_clock(self):
+		zoned = self.update(self.todo(), priority=("Medium", "High"))
+		# A device four hours behind UTC, at 13:03 UTC, which is 14:03 in Zurich in November
+		zoned["captured_on"] = "2026-11-18T09:03:10-04:00"
+		local = self.update(self.todo(), priority=("Medium", "Low"))
+		local["captured_on"] = "2026-11-18 14:03:10"
+		with patch("frappe_offline_changes.api.changes.get_system_timezone", return_value="Europe/Zurich"):
+			first, second = self.send(zoned, local)
+		self.assertEqual(str(first.captured_on), "2026-11-18 14:03:10")
+		self.assertEqual(str(second.captured_on), "2026-11-18 14:03:10")
+
 	def test_a_change_the_user_may_not_make_is_refused_and_kept(self):
 		todo = self.todo()
 		user = self.user("field.officer@example.org")
@@ -501,6 +512,7 @@ class TestOfflineChanges(IntegrationTestCase):
 			{**good, "doctype": "No Such DocType"},
 			{**good, "name": None},
 			{**good, "base_modified": "yesterday"},
+			{**good, "captured_on": "yesterday"},
 			{**good, "fields": ["priority"]},
 			{**good, "fields": {}},
 		):
