@@ -130,7 +130,7 @@ Enable **Create** on **Activity** in Offline Change Settings. A client can send 
 }
 ```
 
-UCM runs its case form’s `add_activity` action as the sender. The activity, case link, history for each selected person and applicable sharing records are written together. A client can also include a follow-up task and its team as shown. UCM checks that the sender may assign the task on the case and that a team member can read it. If assignment fails, the receipt retains the whole visit for review. Omit both follow-up fields for a visit without a task. Send the same `change_id` after a connection failure to retrieve the original outcome. The status response gives the saved Activity name. Clients that previously queued separate Activity and Activity Case creations must send the case action inputs above.
+The app that answers the `create` hook for Activity runs the case form’s own `add_activity` action as the sender: for Unified Case Management, a small connector app does, so that UCM itself is not changed. The activity, case link, history for each selected person and applicable sharing records are written together. A client can also include a follow-up task and its team as shown. The action checks that the sender may assign the task on the case and that a team member can read it. If assignment fails, the receipt retains the whole visit for review. Omit both follow-up fields for a visit without a task. Send the same `change_id` after a connection failure to retrieve the original outcome. The status response gives the saved Activity name. Clients that previously queued separate Activity and Activity Case creations must send the case action inputs above.
 
 ## For the app that owns a DocType
 
