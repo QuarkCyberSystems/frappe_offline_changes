@@ -7,8 +7,8 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Offline Changes VERSION\n"
 "Report-Msgid-Bugs-To: vivek@quarkcs.com\n"
-"POT-Creation-Date: 2026-11-19 21:13+0000\n"
-"PO-Revision-Date: 2026-11-19 21:13+0000\n"
+"POT-Creation-Date: 2026-12-03 10:36+0000\n"
+"PO-Revision-Date: 2026-12-03 10:36+0000\n"
 "Last-Translator: vivek@quarkcs.com\n"
 "Language-Team: vivek@quarkcs.com\n"
 "MIME-Version: 1.0\n"
@@ -21,11 +21,11 @@ msgstr ""
 msgid "<span class=\"h4\">Changes captured offline</span>"
 msgstr ""
 
-#: frappe_offline_changes/api/changes.py:67
+#: frappe_offline_changes/api/changes.py:70
 msgid "A batch holds at most {0} changes"
 msgstr ""
 
-#: frappe_offline_changes/api/changes.py:65
+#: frappe_offline_changes/api/changes.py:68
 msgid "A batch must contain a list of changes."
 msgstr ""
 
@@ -37,15 +37,15 @@ msgstr ""
 msgid "A change received from a device is kept as a record and cannot be deleted"
 msgstr ""
 
-#: frappe_offline_changes/offline_changes/processing.py:363
+#: frappe_offline_changes/offline_changes/processing.py:372
 msgid "A field was changed on the server after the device read it"
 msgstr ""
 
-#: frappe_offline_changes/offline_changes/processing.py:344
+#: frappe_offline_changes/offline_changes/processing.py:353
 msgid "A later change was applied while this change waited. Review the current record."
 msgstr ""
 
-#: frappe_offline_changes/offline_changes/processing.py:607
+#: frappe_offline_changes/offline_changes/processing.py:616
 msgid "A linked offline creation was rejected"
 msgstr ""
 
@@ -54,7 +54,7 @@ msgid "A record named {0} already exists"
 msgstr ""
 
 #: frappe_offline_changes/offline_changes/processing.py:253
-#: frappe_offline_changes/offline_changes/processing.py:379
+#: frappe_offline_changes/offline_changes/processing.py:388
 msgid "A record this one refers to has not been created yet"
 msgstr ""
 
@@ -125,11 +125,11 @@ msgstr ""
 msgid "Change ID"
 msgstr ""
 
-#: frappe_offline_changes/api/changes.py:88
+#: frappe_offline_changes/api/changes.py:91
 msgid "Change {0} was sent by another user"
 msgstr ""
 
-#: frappe_offline_changes/api/changes.py:172
+#: frappe_offline_changes/api/changes.py:175
 msgid "Change {0}: {1}"
 msgstr ""
 
@@ -163,7 +163,7 @@ msgstr ""
 msgid "Changes per Batch"
 msgstr ""
 
-#: frappe_offline_changes/offline_changes/processing.py:676
+#: frappe_offline_changes/offline_changes/processing.py:685
 msgid "Child table {0} must contain a list of records."
 msgstr ""
 
@@ -262,7 +262,7 @@ msgstr ""
 msgid "Enabled"
 msgstr ""
 
-#: frappe_offline_changes/offline_changes/processing.py:663
+#: frappe_offline_changes/offline_changes/processing.py:672
 msgid "Expected a record for {0}."
 msgstr ""
 
@@ -465,7 +465,7 @@ msgstr ""
 msgid "Other Value"
 msgstr ""
 
-#: frappe_offline_changes/offline_changes/processing.py:371
+#: frappe_offline_changes/offline_changes/processing.py:380
 msgid "Other fields of the record were changed on the server after the device read it"
 msgstr ""
 
@@ -582,7 +582,7 @@ msgstr ""
 msgid "Review Scopes"
 msgstr ""
 
-#: frappe_offline_changes/offline_changes/processing.py:428
+#: frappe_offline_changes/offline_changes/processing.py:437
 msgid "Review the removal of rows {0} from {1}. The record changed while the device was offline."
 msgstr ""
 
@@ -612,11 +612,11 @@ msgstr ""
 msgid "Row removed on device, record changed on server"
 msgstr ""
 
-#: frappe_offline_changes/offline_changes/processing.py:552
+#: frappe_offline_changes/offline_changes/processing.py:561
 msgid "Row {0} already exists."
 msgstr ""
 
-#: frappe_offline_changes/offline_changes/processing.py:523
+#: frappe_offline_changes/offline_changes/processing.py:532
 msgid "Row {0} no longer exists. Keep the server's value for its fields."
 msgstr ""
 
@@ -762,7 +762,7 @@ msgstr ""
 msgid "The browser test creates a user and records: it runs on a development site only"
 msgstr ""
 
-#: frappe_offline_changes/offline_changes/processing.py:637
+#: frappe_offline_changes/offline_changes/processing.py:646
 msgid "The change does not say which version of the record the device read"
 msgstr ""
 
@@ -799,7 +799,7 @@ msgstr ""
 msgid "The record changed again on the server. Choose a value for each field in conflict, then resolve."
 msgstr ""
 
-#: frappe_offline_changes/offline_changes/processing.py:321
+#: frappe_offline_changes/offline_changes/processing.py:329
 msgid "The record no longer exists. Reject the change."
 msgstr ""
 
@@ -811,19 +811,19 @@ msgstr ""
 msgid "The record was already deleted"
 msgstr ""
 
-#: frappe_offline_changes/offline_changes/processing.py:295
+#: frappe_offline_changes/offline_changes/processing.py:296
 msgid "The record was changed on the server after the device read it"
 msgstr ""
 
-#: frappe_offline_changes/offline_changes/processing.py:331
+#: frappe_offline_changes/offline_changes/processing.py:339
 msgid "The record was deleted on the server"
 msgstr ""
 
-#: frappe_offline_changes/offline_changes/processing.py:329
+#: frappe_offline_changes/offline_changes/processing.py:337
 msgid "The record was deleted on the server, and the rule lets the deletion stand"
 msgstr ""
 
-#: frappe_offline_changes/offline_changes/processing.py:315
+#: frappe_offline_changes/offline_changes/processing.py:323
 msgid "The record was replaced by {0} on the server"
 msgstr ""
 
@@ -831,11 +831,11 @@ msgstr ""
 msgid "The site does not hold what the reviewer chose: {0}"
 msgstr ""
 
-#: frappe_offline_changes/api/changes.py:37
+#: frappe_offline_changes/api/changes.py:40
 msgid "The source ID and its device_id alias must match when both are supplied."
 msgstr ""
 
-#: frappe_offline_changes/offline_changes/processing.py:466
+#: frappe_offline_changes/offline_changes/processing.py:475
 msgid "The target record changed. Review its current values before applying."
 msgstr ""
 
@@ -855,7 +855,7 @@ msgstr ""
 msgid "This review changed. Reload it before choosing a resolution."
 msgstr ""
 
-#: frappe_offline_changes/api/changes.py:62
+#: frappe_offline_changes/api/changes.py:65
 msgid "This site does not receive changes captured offline"
 msgstr ""
 
@@ -897,12 +897,12 @@ msgstr ""
 msgid "Waits For"
 msgstr ""
 
-#: frappe_offline_changes/offline_changes/processing.py:395
-#: frappe_offline_changes/offline_changes/processing.py:486
+#: frappe_offline_changes/offline_changes/processing.py:404
+#: frappe_offline_changes/offline_changes/processing.py:495
 msgid "You may not change the field {0}"
 msgstr ""
 
-#: frappe_offline_changes/offline_changes/processing.py:335
+#: frappe_offline_changes/offline_changes/processing.py:343
 msgid "You may not change this record"
 msgstr ""
 
@@ -910,35 +910,39 @@ msgstr ""
 msgid "You may not make this change"
 msgstr ""
 
-#: frappe_offline_changes/api/changes.py:193
+#: frappe_offline_changes/api/changes.py:201
 msgid "it changes nothing"
 msgstr ""
 
-#: frappe_offline_changes/api/changes.py:182
+#: frappe_offline_changes/api/changes.py:185
 msgid "it does not name the record"
 msgstr ""
 
-#: frappe_offline_changes/api/changes.py:175
+#: frappe_offline_changes/api/changes.py:178
 msgid "it has no change id"
 msgstr ""
 
-#: frappe_offline_changes/api/changes.py:191
+#: frappe_offline_changes/api/changes.py:199
 msgid "it has no values for the record to create"
 msgstr ""
 
-#: frappe_offline_changes/api/changes.py:179
+#: frappe_offline_changes/api/changes.py:182
 msgid "it names no DocType of this site"
 msgstr ""
 
-#: frappe_offline_changes/api/changes.py:177
+#: frappe_offline_changes/api/changes.py:180
 msgid "its operation is not Create, Update or Delete"
 msgstr ""
 
-#: frappe_offline_changes/api/changes.py:189
+#: frappe_offline_changes/api/changes.py:197
 msgid "its {0} are not given by name"
 msgstr ""
 
-#: frappe_offline_changes/api/changes.py:186
+#: frappe_offline_changes/api/changes.py:194
+msgid "the time it was captured is not a date and time"
+msgstr ""
+
+#: frappe_offline_changes/api/changes.py:189
 msgid "the version of the record the device read is not a date and time"
 msgstr ""
 
@@ -946,8 +950,8 @@ msgstr ""
 msgid "{0} already reviews {1}"
 msgstr ""
 
-#: frappe_offline_changes/offline_changes/processing.py:484
-#: frappe_offline_changes/offline_changes/processing.py:673
+#: frappe_offline_changes/offline_changes/processing.py:493
+#: frappe_offline_changes/offline_changes/processing.py:682
 msgid "{0} has no field {1} that can be changed"
 msgstr ""
 
@@ -955,7 +959,7 @@ msgstr ""
 msgid "{0} has no field {1}, in the record or in its tables"
 msgstr ""
 
-#: frappe_offline_changes/offline_changes/processing.py:626
+#: frappe_offline_changes/offline_changes/processing.py:635
 msgid "{0} has no table {1}"
 msgstr ""
 
@@ -963,7 +967,7 @@ msgstr ""
 msgid "{0} is not an outcome of the situation {1}. Choose one of: {2}"
 msgstr ""
 
-#: frappe_offline_changes/api/changes.py:123
+#: frappe_offline_changes/api/changes.py:126
 msgid "{0} may not be submitted through this API: {1}"
 msgstr ""
 
