@@ -5,6 +5,10 @@ was merged into; who reads and writes a person stays decided by Unified Case Man
 check that the two fit: field officers of one delegation working offline on the same synthetic person, one
 of another delegation, a right withdrawn and a person merged while a device was away.
 
+A case visit is created through a business action. The tests register their own, `record_visit` below, the
+way an app does in its hooks, and hold the hooks to it: the results then do not depend on what another
+installed app registers for the same records.
+
 They need the `ucm` app and skip without it, so this app's suite runs on Frappe alone.
 """
 
@@ -21,6 +25,8 @@ from frappe_offline_changes.offline_changes import processing
 
 try:
 	from ucm.api.case_entry import new_case
+	from ucm.api.case_view import add_activity
+	from ucm.api.tasks import add_task
 	from ucm.permissions import clear_cache, sharing
 	from ucm.tests.utils import make_activity_type, make_context, make_person, make_service, make_user
 	from ucm.ucm import merge
@@ -28,6 +34,56 @@ except ImportError:
 	clear_cache = None
 
 REVIEWER = "Offline Change Reviewer"
+# What an app's hooks.py would hold. The reviewers come from the Offline Review Scope list
+HOOKS = {
+	"offline_changes": {
+		"Activity": {
+			"create": [f"{__name__}.record_visit"],
+			"create_scope": [f"{__name__}.visit_scope"],
+		}
+	},
+	"offline_change_reviewer_scopes": [],
+}
+
+
+def record_visit(
+	case: str,
+	activity_type: str,
+	date: str,
+	description: str | None = None,
+	persons: list | None = None,
+	service_type: str | None = None,
+	follow_up_task: str | None = None,
+	follow_up_team: str | None = None,
+) -> str:
+	"""A case visit as one action: the case form's own, and the follow-up task with it. Both are written in
+	the caller's transaction, so a task that cannot be assigned takes the visit back with it."""
+	activity = add_activity(
+		case=case,
+		activity_type=activity_type,
+		date=date,
+		description=description,
+		persons=persons,
+		service_type=service_type,
+	)
+	if follow_up_team:
+		add_task("Case", case, follow_up_task, team=follow_up_team)
+	return activity
+
+
+def visit_scope(values: dict) -> tuple[str, str] | None:
+	"""The Context that reviews a visit while it waits: the one the sender records in on this case. None for
+	a case the sender cannot read, so the answer does not say whether the case exists."""
+	case = values.get("case")
+	if not isinstance(case, str) or not frappe.db.exists("Case", case):
+		return None
+	doc = frappe.get_doc("Case", case)
+	if not frappe.has_permission("Case", "read", doc):
+		return None
+	try:
+		return "Context", sharing.acting_context(doc)
+	except frappe.PermissionError:
+		return None
 
 
 @unittest.skipUnless(clear_cache, "Unified Case Management is not installed")
@@ -61,6 +117,7 @@ class TestOnUnifiedCaseManagement(IntegrationTestCase):
 		super().tearDownClass()
 
 	def setUp(self):
+		self.enterContext(self.patch_hooks(HOOKS))
 		self.act_as("Administrator")
 		settings = frappe.get_single("Offline Change Settings")
 		settings.enabled, settings.reviewers_see_unscoped = 1, 0
