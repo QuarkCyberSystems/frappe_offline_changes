@@ -79,6 +79,10 @@ class OfflineChange(Document):
 		values_removed: DF.Check
 	# end: auto-generated types
 
+	def onload(self):
+		# The form offers Resolve and Reject from this, so the list of waiting statuses is kept here only
+		self.set_onload("reviewable", self.status in processing.REVIEWABLE)
+
 	def validate(self):
 		if self.flags.from_module:
 			return
@@ -206,7 +210,7 @@ def remove_old_values():
 	for name in frappe.get_all(
 		"Offline Change",
 		filters={
-			"status": ("in", ("Applied", "Resolved", "Rejected")),
+			"status": ("in", processing.FINISHED),
 			"values_removed": 0,
 			"modified": ("<", add_days(now_datetime(), -days)),
 		},

@@ -1,6 +1,6 @@
 frappe.ui.form.on("Offline Change", {
 	refresh(frm) {
-		const waiting = ["Held", "Refused", "Failed"].includes(frm.doc.status);
+		const waiting = frm.doc.__onload?.reviewable;
 		frm.disable_save();
 		if (waiting && frm.perm[0].write) {
 			frm.add_custom_button(__("Resolve"), () => resolve(frm)).addClass("btn-primary");

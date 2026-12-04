@@ -37,19 +37,29 @@ from frappe.utils import cast_fieldtype, cstr, flt, get_datetime, now_datetime
 from frappe.utils.messages import clear_messages
 from frappe.utils.typing_validations import validate_argument_types
 
-from frappe_offline_changes.offline_changes.doctype.conflict_rule.conflict_rule import HOLD, find_rule
+from frappe_offline_changes.offline_changes.doctype.conflict_rule.conflict_rule import (
+	DELETED_ON_SERVER,
+	DELETION_STANDS,
+	DIFFERENT_FIELDS,
+	HOLD,
+	REPLACED,
+	SAME_FIELD,
+	SERVER_STAYS,
+	find_rule,
+)
 from frappe_offline_changes.utils.extensions import extension, replaced_by, scope_of
 from frappe_offline_changes.utils.transaction import change_savepoint
 
 # A change in one of these statuses still waits: for the job, or for a reviewer
 OPEN = ("Received", "Held", "Refused", "Failed")
 REVIEWABLE = ("Held", "Refused", "Failed")
+# Its values are on the record
+DONE = ("Applied", "Resolved")
+# Nothing more becomes of it
+FINISHED = (*DONE, "Rejected")
 
+# Situations of a change that no rule decides
 UNCHANGED = "Unchanged"
-DIFFERENT_FIELDS = "Different fields changed"
-SAME_FIELD = "Same field changed"
-DELETED_ON_SERVER = "Changed on device, deleted on server"
-REPLACED = "Record replaced on server"
 DELETED_ON_DEVICE = "Deleted on device, changed on server"
 NEW = "New record"
 NO_ACCESS = "No access"
@@ -319,7 +329,7 @@ def _update(change, payload, name, reviewing):
 			frappe.throw(_("The record no longer exists. Reject the change."))
 		rule = find_rule(DELETED_ON_SERVER, doctype, scope=scope)
 		change.situation, change.rule = DELETED_ON_SERVER, rule and rule.name
-		if rule and rule.outcome == "Deletion stands":
+		if rule and rule.outcome == DELETION_STANDS:
 			change.has_lost_values = 1
 			return _stop(
 				change,
@@ -446,7 +456,7 @@ def _applied_out_of_turn(change, name):
 				(queue.reference_doctype == change.reference_doctype)
 				& (queue.applied_to == name)
 				& (queue.operation == "Update")
-				& queue.status.isin(("Applied", "Resolved"))
+				& queue.status.isin(DONE)
 				& later
 			)
 			.limit(1)
@@ -511,7 +521,7 @@ def _chosen(entries, reviewing, rows) -> tuple[dict, dict]:
 		if reviewing and row.resolution == "Other":
 			value = row.resolved_value
 			entry.outcome = "Applied"
-		elif (reviewing and row.resolution == "Server") or entry.decision == "Server value stays":
+		elif (reviewing and row.resolution == "Server") or entry.decision == SERVER_STAYS:
 			entry.outcome = "Server kept"
 			continue
 		elif reviewing and row.resolution == "Device":
@@ -573,7 +583,7 @@ def recover_queue():
 		.on(child.depends_on == parent.name)
 		.select(parent.name)
 		.distinct()
-		.where((child.status == "Held") & parent.status.isin(("Applied", "Resolved", "Rejected")))
+		.where((child.status == "Held") & parent.status.isin(FINISHED))
 		.limit(25)
 	).run(as_dict=True)
 	for change in completed:
@@ -633,7 +643,7 @@ def _moved(change, doc) -> bool:
 		return get_datetime(change.base_modified) != get_datetime(doc.modified)
 	# The initial insert is the only known baseline for a client that never read a server version.
 	created = _created_offline(change.reference_doctype, change.reference_name)
-	if not created or created.user != change.user or created.status not in ("Applied", "Resolved"):
+	if not created or created.user != change.user or created.status not in DONE:
 		frappe.throw(_("The change does not say which version of the record the device read"))
 	return str(created.applied_to) != str(doc.name) or get_datetime(doc.modified) != get_datetime(
 		doc.creation

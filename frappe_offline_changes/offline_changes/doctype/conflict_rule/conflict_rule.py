@@ -15,12 +15,24 @@ from frappe import _
 from frappe.model import no_value_fields, table_fields
 from frappe.model.document import Document
 
+# The situations a rule decides, and their outcomes: the Select options of this DocType
+DIFFERENT_FIELDS = "Different fields changed"
+SAME_FIELD = "Same field changed"
+DELETED_ON_SERVER = "Changed on device, deleted on server"
+REPLACED = "Record replaced on server"
+
+MERGE = "Merge"
+LAST_WINS = "Last to arrive wins"
+SERVER_STAYS = "Server value stays"
+DELETION_STANDS = "Deletion stands"
+TO_REPLACEMENT = "Apply to the replacement"
 HOLD = "Hold for review"
+
 OUTCOMES = {
-	"Different fields changed": ("Merge", HOLD),
-	"Same field changed": ("Last to arrive wins", "Server value stays", HOLD),
-	"Changed on device, deleted on server": ("Deletion stands", HOLD),
-	"Record replaced on server": ("Apply to the replacement", HOLD),
+	DIFFERENT_FIELDS: (MERGE, HOLD),
+	SAME_FIELD: (LAST_WINS, SERVER_STAYS, HOLD),
+	DELETED_ON_SERVER: (DELETION_STANDS, HOLD),
+	REPLACED: (TO_REPLACEMENT, HOLD),
 }
 
 
@@ -73,10 +85,8 @@ class ConflictRule(Document):
 		self.validate_unique()
 
 	def validate_field(self):
-		if self.situation != "Same field changed":
-			frappe.throw(
-				_("Only a rule for the situation {0} can name a field").format(_("Same field changed"))
-			)
+		if self.situation != SAME_FIELD:
+			frappe.throw(_("Only a rule for the situation {0} can name a field").format(_(SAME_FIELD)))
 		if self.fieldname not in fieldnames(self.reference_doctype):
 			frappe.throw(
 				_("{0} has no field {1}, in the record or in its tables").format(
