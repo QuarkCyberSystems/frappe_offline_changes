@@ -53,12 +53,12 @@ class OfflineChange(Document):
 		operation: DF.Literal["Create", "Update", "Delete"]
 		payload: DF.JSON | None
 		receipt_number: DF.Int
-		review_version: DF.Data | None
 		received_on: DF.Datetime | None
 		reference_doctype: DF.Link
 		reference_name: DF.Data | None
 		resolved_by: DF.Link | None
 		resolved_on: DF.Datetime | None
+		review_version: DF.Data | None
 		rule: DF.Link | None
 		scope_doctype: DF.Link | None
 		scope_name: DF.DynamicLink | None

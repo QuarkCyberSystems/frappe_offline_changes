@@ -565,6 +565,16 @@ class TestOfflineChanges(IntegrationTestCase):
 
 	# Rules, scopes and reviewers
 
+	def test_a_reviewer_reads_the_rules_and_keeps_the_queue_whole(self):
+		# A rule decides for every scope: only a system manager changes one
+		reviewer = self.user("rule.reader@example.org", "Offline Change Reviewer")
+		for ptype, allowed in (("read", True), ("write", False), ("create", False), ("delete", False)):
+			self.assertEqual(
+				frappe.has_permission("Conflict Rule", ptype, user=reviewer.name), allowed, ptype
+			)
+		for ptype in ("create", "delete"):
+			self.assertFalse(frappe.has_permission("Offline Change", ptype, user=reviewer.name), ptype)
+
 	def test_the_narrowest_rule_decides(self):
 		general = find_rule("Same field changed", "ToDo", "priority")
 		self.assertEqual(general.outcome, "Last to arrive wins")
