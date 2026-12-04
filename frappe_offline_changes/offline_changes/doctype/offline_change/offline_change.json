@@ -85,7 +85,8 @@
    "fieldname": "applied_to",
    "fieldtype": "Data",
    "label": "Applied To",
-   "read_only": 1
+   "read_only": 1,
+   "search_index": 1
   },
   {
    "fieldname": "base_modified",
@@ -177,7 +178,8 @@
    "fieldtype": "Link",
    "label": "Waits For",
    "options": "Offline Change",
-   "read_only": 1
+   "read_only": 1,
+   "search_index": 1
   },
   {
    "fieldname": "column_break_review",
@@ -274,7 +276,7 @@
  "in_create": 1,
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-12-04 05:25:00.862004",
+ "modified": "2026-12-04 05:25:31.470268",
  "modified_by": "Administrator",
  "module": "Offline Changes",
  "name": "Offline Change",

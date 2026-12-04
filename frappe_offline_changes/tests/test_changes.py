@@ -575,6 +575,13 @@ class TestOfflineChanges(IntegrationTestCase):
 		for ptype in ("create", "delete"):
 			self.assertFalse(frappe.has_permission("Offline Change", ptype, user=reviewer.name), ptype)
 
+	def test_what_waits_on_a_creation_and_what_it_became_are_indexed(self):
+		# Read with a lock after every creation applied: unindexed, the read would lock every row it scans
+		indexed = {
+			row.Column_name for row in frappe.db.sql("show index from `tabOffline Change`", as_dict=True)
+		}
+		self.assertLessEqual({"depends_on", "applied_to"}, indexed)
+
 	def test_the_narrowest_rule_decides(self):
 		general = find_rule("Same field changed", "ToDo", "priority")
 		self.assertEqual(general.outcome, "Last to arrive wins")
