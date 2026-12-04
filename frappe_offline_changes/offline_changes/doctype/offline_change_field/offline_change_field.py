@@ -15,7 +15,7 @@ class OfflineChangeField(Document):
 		device_value: DF.LongText | None
 		fieldname: DF.Data
 		label: DF.Data | None
-		outcome: DF.Literal["", "Applied", "Same", "Server kept", "Held", "Refused"]
+		outcome: DF.Literal["", "Applied", "Same", "Server kept", "Held"]
 		parent: DF.Data
 		parentfield: DF.Data
 		parenttype: DF.Data
