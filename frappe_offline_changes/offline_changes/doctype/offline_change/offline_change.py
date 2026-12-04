@@ -138,11 +138,11 @@ class OfflineChange(Document):
 		self.closed = 1
 		self.save_as_module()
 
-	def save_as_module(self):
+	def save_as_module(self, ignore_permissions: bool = False):
 		self.flags.from_module = True
 		# The rule that decided, or the user who sent, may be gone by now: the row still records them
 		self.flags.ignore_links = True
-		self.save()
+		self.save(ignore_permissions=ignore_permissions)
 
 	def check_reviewer(self):
 		"""The form sends the document with the call: only its choices are taken from it."""
@@ -222,8 +222,7 @@ def remove_old_values():
 			for fieldname in VALUE_FIELDS:
 				row.set(fieldname, None)
 		change.values_removed = 1
-		change.flags.from_module = True
-		change.save(ignore_permissions=True)
+		change.save_as_module(ignore_permissions=True)
 
 
 def on_doctype_update():

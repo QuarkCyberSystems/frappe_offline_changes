@@ -521,6 +521,19 @@ class TestOfflineChanges(IntegrationTestCase):
 		frappe.db.set_single_value("Offline Change Settings", "enabled", 0)
 		self.assertRaises(frappe.ValidationError, submit, changes=[good], device_id="tablet-1")
 
+	def test_old_values_are_removed_after_the_rule_that_decided_is_gone(self):
+		todo = self.todo()
+		device = self.update(todo, priority=("Medium", "High"))
+		frappe.get_doc("ToDo", todo.name).update({"date": "2026-12-05"}).save()
+		(change,) = self.send(device)
+		self.assertEqual(change.situation, "Different fields changed")
+		frappe.delete_doc("Conflict Rule", change.rule, force=True)
+		frappe.db.set_value(
+			"Offline Change", change.name, "modified", add_days(now_datetime(), -31), update_modified=False
+		)
+		remove_old_values()
+		self.assertEqual(frappe.db.get_value("Offline Change", change.name, "values_removed"), 1)
+
 	# Rules, scopes and reviewers
 
 	def test_the_narrowest_rule_decides(self):
