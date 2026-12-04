@@ -358,7 +358,7 @@ def _update(change, payload, name, reviewing):
 
 	if reviewing:
 		if any(not entry.row.resolution for entry in conflicts):
-			return
+			return _hold(change, _("Choose a value for each field in conflict, then resolve."))
 	elif conflicts:
 		change.situation = SAME_FIELD
 		for entry in conflicts:
@@ -465,11 +465,12 @@ def _applied_out_of_turn(change, name):
 
 
 def _review_version(change, doc, reviewing):
-	"""Bind approval to the target and version seen when the change was held."""
+	"""Bind approval to the target and version seen when the change was held. A change refused or failed before it
+	was compared, or refused on receipt, was seen at no version: the reviewer's resolve compares it now."""
 	version = sha256(f"{doc.name}/{doc.modified}".encode()).hexdigest()
 	previous = change.review_version
 	change.review_version = version
-	if reviewing and previous != version:
+	if reviewing and previous and previous != version:
 		for row in change.field_changes:
 			row.resolution = row.resolved_value = None
 		_hold(change, _("The target record changed. Review its current values before applying."))

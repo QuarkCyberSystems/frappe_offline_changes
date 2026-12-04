@@ -111,11 +111,8 @@ class OfflineChange(Document):
 			frappe.throw(_("The values of this change were removed and it can no longer be applied"))
 		if processing.resolve(self):
 			return True
-		frappe.msgprint(
-			_(
-				"The record changed again on the server. Choose a value for each field in conflict, then resolve."
-			)
-		)
+		# Why it was not applied: the record changed again, a conflict has no choice, or a record it refers to waits
+		frappe.msgprint(self.message)
 		return False
 
 	@frappe.whitelist()

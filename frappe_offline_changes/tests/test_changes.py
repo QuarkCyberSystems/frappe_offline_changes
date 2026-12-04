@@ -492,6 +492,35 @@ class TestOfflineChanges(IntegrationTestCase):
 		self.assertEqual(status([device["change_id"]]), {})
 		self.assertRaises(frappe.PermissionError, submit, changes=[device], device_id="tablet-2")
 
+	def test_a_refused_change_is_applied_with_one_resolve(self):
+		todo = self.todo()
+		user = self.user("refused.officer@example.org")
+		device = self.update(todo, priority=("Medium", "High"))
+		frappe.set_user(user.name)
+		(change,) = self.send(device)
+		frappe.set_user("Administrator")
+		self.assertEqual(change.status, "Refused")
+		self.assertTrue(change.resolve())
+		self.assertEqual((change.status, self.value(todo, "priority")), ("Resolved", "High"))
+
+	def test_a_change_refused_on_receipt_is_compared_when_resolved(self):
+		settings = frappe.get_single("Offline Change Settings")
+		settings.doctypes[0].allow_update = 0
+		settings.save()
+		todo = self.todo()
+		(change,) = self.send(self.update(todo, priority=("Medium", "High")))
+		self.assertEqual(change.status, "Refused")
+		# The office changed the same field meanwhile: the reviewer is asked to choose, and resolves once chosen
+		frappe.get_doc("ToDo", todo.name).update({"priority": "Low"}).save()
+		self.assertFalse(change.resolve())
+		self.assertEqual(
+			(change.status, change.message),
+			("Held", "Choose a value for each field in conflict, then resolve."),
+		)
+		change.field_changes[0].resolution = "Device"
+		self.assertTrue(change.resolve())
+		self.assertEqual(self.value(todo, "priority"), "High")
+
 	def test_a_doctype_not_opened_to_devices_is_refused_and_kept(self):
 		note = {
 			"change_id": "note-1",
