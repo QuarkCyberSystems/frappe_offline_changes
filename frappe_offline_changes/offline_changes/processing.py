@@ -69,16 +69,6 @@ def _wake_worker():
 		)
 
 
-def process_batch(batch_id: str):
-	"""Entry point for batch jobs enqueued before the upgrade."""
-	drain_queue()
-
-
-def process_waiting(names: list[str]):
-	"""Entry point for dependency jobs enqueued before the upgrade."""
-	drain_queue()
-
-
 def drain_queue():
 	"""Claim the oldest ready change, regardless of which submission woke the worker.
 

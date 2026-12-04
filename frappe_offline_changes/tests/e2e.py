@@ -136,6 +136,6 @@ def _conflict(fieldname, on_server, on_device, **also) -> str:
 		"base_modified": read["modified"],
 		"fields": {f: {"from": read[f], "to": v} for f, v in {fieldname: on_device, **also}.items()},
 	}
-	batch = submit(changes=[change], device_id=DEVICE)
-	processing.process_batch(batch["batch_id"])
+	submit(changes=[change], device_id=DEVICE)
+	processing.drain_queue()
 	return frappe.db.get_value("Offline Change", {"change_id": change["change_id"]}, "name")

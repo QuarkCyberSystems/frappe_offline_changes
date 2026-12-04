@@ -161,8 +161,8 @@ class TestOnUnifiedCaseManagement(IntegrationTestCase):
 
 	def send(self, user, *changes):
 		self.act_as(user)
-		batch = submit(changes=list(changes), device_id=f"tablet of {user}")
-		processing.process_batch(batch["batch_id"])
+		submit(changes=list(changes), device_id=f"tablet of {user}")
+		processing.drain_queue()
 		self.act_as("Administrator")
 		return [frappe.get_doc("Offline Change", {"change_id": change["change_id"]}) for change in changes]
 

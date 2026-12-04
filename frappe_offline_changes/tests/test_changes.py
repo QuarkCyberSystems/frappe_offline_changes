@@ -96,8 +96,8 @@ class TestOfflineChanges(IntegrationTestCase):
 
 	def send(self, *changes):
 		"""Send a batch and run its job; returns the queue rows, in order."""
-		batch = submit(changes=list(changes), device_id="tablet-1")
-		processing.process_batch(batch["batch_id"])
+		submit(changes=list(changes), device_id="tablet-1")
+		processing.drain_queue()
 		return [frappe.get_doc("Offline Change", {"change_id": change["change_id"]}) for change in changes]
 
 	def rule(self, situation, outcome, **narrowed):
@@ -462,7 +462,7 @@ class TestOfflineChanges(IntegrationTestCase):
 		frappe.db.set_value("ToDo", todo.name, "priority", "Low")
 		again = submit(changes=[device], device_id="tablet-1")
 		self.assertEqual(again["changes"][device["change_id"]], "Applied")
-		processing.process_batch(again["batch_id"])
+		processing.drain_queue()
 		self.assertEqual(self.value(todo, "priority"), "Low")
 		self.assertEqual(frappe.db.count("Offline Change", {"change_id": device["change_id"]}), 1)
 
@@ -799,14 +799,13 @@ class TestOfflineChanges(IntegrationTestCase):
 		remove_old_values()
 		self.assertEqual(frappe.db.get_value("Offline Change", lost.name, "values_removed"), 1)
 
-	def test_later_job_still_applies_changes_in_receipt_order(self):
+	def test_the_queue_applies_changes_in_receipt_order(self):
 		todo = self.todo()
 		early = self.update(todo, priority=("Medium", "Low"))
 		late = self.update(todo, priority=("Medium", "High"))
-		first = submit([early], "tablet-1")
-		second = submit([late], "tablet-2")
-		processing.process_batch(second["batch_id"])
-		processing.process_batch(first["batch_id"])
+		submit([early], "tablet-1")
+		submit([late], "tablet-2")
+		processing.drain_queue()
 		self.assertEqual(self.value(todo, "priority"), "High")
 		self.assertEqual(status([late["change_id"]])[late["change_id"]]["situation"], "Same field changed")
 
